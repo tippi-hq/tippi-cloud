@@ -1,0 +1,6 @@
+{
+  "name": "silent-relay",
+  "main": "silent-relay.ts",
+  "compatibility_date": "2026-12-17",
+  "send_metrics": false
+}

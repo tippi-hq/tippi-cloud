@@ -1,0 +1,247 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { unstable_startWorker } from 'wrangler';
+import {
+  createIdentity,
+  DeviceLink,
+  exportIdentity,
+  type Identity,
+  importIdentity,
+  type PeerStore,
+} from '../src/index.js';
+import { text } from './simulated-relay.js';
+
+let relay: Awaited<ReturnType<typeof unstable_startWorker>>;
+let relayUrl: string;
+const open: DeviceLink[] = [];
+
+beforeAll(async () => {
+  relay = await unstable_startWorker({
+    config: new URL('../../../apps/relay/wrangler.jsonc', import.meta.url).pathname,
+    dev: { server: { port: 0 }, inspector: false, persist: false, logLevel: 'error' },
+  });
+  relayUrl = (await relay.url).href.replace('http', 'ws');
+}, 60_000);
+
+afterEach(() => {
+  for (const link of open.splice(0)) link.close();
+});
+
+afterAll(() => relay?.dispose());
+
+/** A device with its own saved identity and pairings, which can restart. */
+class Device {
+  readonly received: string[] = [];
+  readonly paired: string[] = [];
+  readonly unpaired: string[] = [];
+  readonly secrets = new Map<string, Uint8Array<ArrayBuffer>>();
+  link!: DeviceLink;
+  /** Runs before a pairing is saved, so tests can slow it down or make it fail. */
+  beforeSaving: () => Promise<void> = async () => undefined;
+
+  private constructor(readonly identity: Identity) {}
+
+  static async start(identity?: Identity): Promise<Device> {
+    const device = new Device(identity ?? (await createIdentity()));
+    await device.connect();
+    return device;
+  }
+
+  get id(): string {
+    return this.identity.deviceId;
+  }
+
+  async connect(): Promise<void> {
+    const peers: PeerStore = {
+      get: async (peer) => this.secrets.get(peer),
+      set: async (peer, secret) => {
+        await this.beforeSaving();
+        this.secrets.set(peer, secret);
+      },
+      delete: async (peer) => void this.secrets.delete(peer),
+    };
+    this.link = await DeviceLink.connect({
+      identity: this.identity,
+      relayUrl,
+      peers,
+      onMessage: async (_peer, message) => {
+        this.received.push(new TextDecoder().decode(message));
+      },
+      onPaired: (peer) => this.paired.push(peer),
+      onUnpaired: (peer) => this.unpaired.push(peer),
+    });
+    open.push(this.link);
+  }
+}
+
+async function pairedDevices() {
+  const mac = await Device.start();
+  const phone = await Device.start();
+  await phone.link.pair(await mac.link.createPairingCode());
+  return { mac, phone };
+}
+
+describe('two devices through a real relay', () => {
+  it('pair with a code, then exchange messages', async () => {
+    const { mac, phone } = await pairedDevices();
+    expect([mac.paired, phone.paired]).toEqual([[phone.id], [mac.id]]);
+    await phone.link.send(mac.id, text('hello mac'));
+    await mac.link.send(phone.id, text('hello phone'));
+    expect([mac.received, phone.received]).toEqual([['hello mac'], ['hello phone']]);
+  });
+
+  it('stay paired after both restart', async () => {
+    const { mac, phone } = await pairedDevices();
+    mac.link.close();
+    phone.link.close();
+    await Promise.all([mac.connect(), phone.connect()]);
+    await phone.link.send(mac.id, text('back again'));
+    expect(mac.received).toEqual(['back again']);
+  });
+
+  it('send more than the rate limit allows at once without being cut off', async () => {
+    const { mac, phone } = await pairedDevices();
+    const sent = Array.from({ length: 300 }, (_, index) => `${index}`);
+    await Promise.all(sent.map((each) => phone.link.send(mac.id, text(each))));
+    expect(mac.received).toEqual(sent);
+  }, 30_000);
+
+  it('say when the other one is offline', async () => {
+    const { mac, phone } = await pairedDevices();
+    mac.link.close();
+    await vi.waitFor(() =>
+      expect(phone.link.send(mac.id, text('anyone?'))).rejects.toMatchObject({ code: 'offline' }),
+    );
+  });
+
+  it('forget each other when one unpairs', async () => {
+    const { mac, phone } = await pairedDevices();
+    await phone.link.unpair(mac.id);
+    await vi.waitFor(() => expect(mac.unpaired).toEqual([phone.id]));
+    expect([mac.secrets.size, phone.secrets.size]).toEqual([0, 0]);
+    await expect(mac.link.send(phone.id, text('hello?'))).rejects.toMatchObject({
+      code: 'not_paired',
+    });
+  });
+});
+
+describe('pairing that goes wrong', () => {
+  it('leaves neither device paired', async () => {
+    const [mac, phone] = await Promise.all([Device.start(), Device.start()]);
+    phone.beforeSaving = () => Promise.reject(new Error('storage is full'));
+    await expect(phone.link.pair(await mac.link.createPairingCode())).rejects.toThrow('storage');
+    await vi.waitFor(() => expect(mac.unpaired).toEqual([phone.id]));
+    expect([mac.secrets.size, phone.secrets.size]).toEqual([0, 0]);
+  });
+
+  it('can be tried again with a new code', async () => {
+    const { mac, phone } = await pairedDevices();
+    phone.beforeSaving = () => Promise.reject(new Error('storage is full'));
+    await expect(phone.link.pair(await mac.link.createPairingCode())).rejects.toThrow('storage');
+    phone.beforeSaving = async () => undefined;
+    await vi.waitFor(() => expect(mac.unpaired).toEqual([phone.id]));
+    await phone.link.pair(await mac.link.createPairingCode());
+    await phone.link.send(mac.id, text('working again'));
+    expect(mac.received).toEqual(['working again']);
+  });
+
+  it('leaves nothing behind when a device unpairs halfway', async () => {
+    const [mac, phone] = await Promise.all([Device.start(), Device.start()]);
+    const saving = Promise.withResolvers<void>();
+    mac.beforeSaving = async () => {
+      saving.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    const pairing = phone.link.pair(await mac.link.createPairingCode());
+    const failed = expect(pairing).rejects.toMatchObject({ code: 'not_paired' });
+    await saving.promise;
+    await mac.link.unpair(phone.id);
+    await failed;
+    expect([mac.secrets.size, phone.secrets.size]).toEqual([0, 0]);
+    expect(mac.paired).toEqual([]);
+  });
+});
+
+describe('a pairing code', () => {
+  it('works once', async () => {
+    const [mac, phone, thief] = await Promise.all([Device.start(), Device.start(), Device.start()]);
+    const code = await mac.link.createPairingCode();
+    await phone.link.pair(code);
+    await expect(thief.link.pair(code)).rejects.toMatchObject({ code: 'invite_invalid' });
+    expect(mac.paired).toEqual([phone.id]);
+  });
+
+  it.each(['', 'https://tippi.dev', 'tippi://pair?v=1', 'tippi://pair?v=2&relay=wss://x&host=y'])(
+    'is refused when it reads %j',
+    async (code) => {
+      const phone = await Device.start();
+      await expect(phone.link.pair(code)).rejects.toMatchObject({ code: 'pairing_code_invalid' });
+    },
+  );
+
+  it('is refused when it is for another relay', async () => {
+    const [mac, phone] = await Promise.all([Device.start(), Device.start()]);
+    const params = new URLSearchParams((await mac.link.createPairingCode()).split('?')[1]);
+    params.set('relay', 'wss://other.example');
+    await expect(phone.link.pair(`tippi://pair?${params}`)).rejects.toMatchObject({
+      code: 'different_relay',
+    });
+  });
+});
+
+it('keeps the same ID when an identity is saved and restored', async () => {
+  const identity = await createIdentity();
+  const restored = await importIdentity(await exportIdentity(identity));
+  expect(restored.deviceId).toBe(identity.deviceId);
+  await Device.start(restored);
+});
+
+it('refuses a saved identity whose keys were mixed up', async () => {
+  const [one, two] = await Promise.all(
+    [createIdentity(), createIdentity()].map(async (each) =>
+      JSON.parse(await exportIdentity(await each)),
+    ),
+  );
+  const mixed = JSON.stringify({ privateKey: one.privateKey, publicKey: two.publicKey });
+  await expect(importIdentity(mixed)).rejects.toThrow('belong together');
+  await expect(importIdentity('{}')).rejects.toThrow('Not a saved identity');
+});
+
+it('gives up on a relay that stops answering', async () => {
+  const silent = await unstable_startWorker({
+    config: new URL('./silent-relay.jsonc', import.meta.url).pathname,
+    dev: { server: { port: 0 }, inspector: false, persist: false, logLevel: 'error' },
+  });
+  try {
+    const link = await DeviceLink.connect({
+      identity: await createIdentity(),
+      relayUrl: (await silent.url).href.replace('http', 'ws'),
+      peers: {
+        get: async () => undefined,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      onMessage: async () => undefined,
+    });
+    open.push(link);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const asked = expect(link.createPairingCode()).rejects.toMatchObject({ code: 'timeout' });
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0), { interval: 1 });
+    vi.advanceTimersByTime(15_000);
+    await asked;
+  } finally {
+    vi.useRealTimers();
+    await silent.dispose();
+  }
+});
+
+it('refuses an unencrypted connection to a remote relay', async () => {
+  const peers: PeerStore = {
+    get: async () => undefined,
+    set: async () => undefined,
+    delete: async () => undefined,
+  };
+  const options = { identity: await createIdentity(), relayUrl: 'ws://relay.example', peers };
+  await expect(
+    DeviceLink.connect({ ...options, onMessage: async () => undefined }),
+  ).rejects.toThrow('wss://');
+});

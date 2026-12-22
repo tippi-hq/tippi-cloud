@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tippi-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": false,
+  "send_metrics": false,
+  // Request logs would record who connects and when. The relay may only log counts.
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "DEVICES", "class_name": "DeviceObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceObject"] }]
+}

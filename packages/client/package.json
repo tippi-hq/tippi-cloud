@@ -1,0 +1,26 @@
+{
+  "name": "@tippi/relay-client",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tippi/relay-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@noble/post-quantum": "0.8.1",
+    "@tippi/relay": "workspace:*",
+    "wrangler": "4.177.0"
+  }
+}
