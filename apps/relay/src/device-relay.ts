@@ -1,4 +1,5 @@
 import {
+  AUTH_TIMEOUT_MS,
   authBytes,
   ClientFrame,
   CloseCode,
@@ -127,7 +128,10 @@ export class DeviceRelay implements RemoteDevice {
     frame: Extract<ClientFrame, { type: 'auth' }>,
   ): Promise<void> {
     const { state } = connection;
-    if (state.status !== 'challenged' || !(await isSignedBy(state, frame))) {
+    // Checked here and not with a timer, which would keep the relay awake, and billed, for every
+    // connection that never signs in. One that only waits lets it sleep.
+    const inTime = state.status === 'challenged' && Date.now() - state.since < AUTH_TIMEOUT_MS;
+    if (!inTime || !(await isSignedBy(state, frame))) {
       return connection.close(CloseCode.authFailed, 'Sign-in failed');
     }
     // A device has one connection. The newest wins, because an old one may be dead but still open.

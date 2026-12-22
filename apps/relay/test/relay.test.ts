@@ -1,6 +1,7 @@
 import { createExecutionContext, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import {
+  AUTH_TIMEOUT_MS,
   authBytes,
   type ClientFrame,
   CloseCode,
@@ -111,8 +112,8 @@ class TestDevice {
   }
 }
 
-async function connect(protocols: string | undefined): Promise<Response> {
-  const headers = new Headers({ Upgrade: 'websocket' });
+async function connect(protocols: string | undefined, address = randomId()): Promise<Response> {
+  const headers = new Headers({ Upgrade: 'websocket', 'CF-Connecting-IP': address });
   if (protocols) headers.set('Sec-WebSocket-Protocol', protocols);
   const request = new Request(`https://${HOST}/v1/connect`, { headers });
   return worker.fetch(request, testEnv, createExecutionContext());
@@ -330,6 +331,33 @@ describe('messages', () => {
 });
 
 describe('abuse', () => {
+  it('limits new connections from one address, and only from that one', async () => {
+    const attempt = (address: string) => connect(`${SUBPROTOCOL}, ${randomId()}`, address);
+    const statuses: number[] = [];
+    for (let count = 0; count < 150; count++) {
+      // An attacker with IPv6 can use a new address each time, all from the same block.
+      statuses.push((await attempt(`2001:db8:1:2::${count.toString(16)}`)).status);
+    }
+    expect(statuses.slice(0, 100).every((status) => status === 101)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
+    expect((await attempt('2001:db8:1:3::1')).status).toBe(101);
+  });
+
+  it('refuses a sign-in that comes too late', async () => {
+    const device = await TestDevice.open();
+    vi.useFakeTimers({ now: Date.now() + AUTH_TIMEOUT_MS, toFake: ['Date'] });
+    await device.signIn();
+    expect(await device.closed).toBe(CloseCode.authFailed);
+  });
+
+  it('lets the relay sleep while a connection waits to sign in', async () => {
+    const device = await TestDevice.open();
+    // This only finishes once nothing keeps the object awake.
+    await evictDurableObject(testEnv.DEVICES.getByName(device.id));
+    await device.signIn();
+    expect(await device.next()).toEqual({ type: 'ready' });
+  });
+
   it.each(['{', '{"type":"message"}', new ArrayBuffer(8), 'x'.repeat(100_000)])(
     'closes a connection that sends something invalid',
     async (data) => {

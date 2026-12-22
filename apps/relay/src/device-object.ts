@@ -1,6 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  AUTH_TIMEOUT_MS,
   CloseCode,
   DeviceId,
   MAX_PEERS,
@@ -22,6 +21,7 @@ const MAX_WAITING = 10;
 
 export interface Env {
   DEVICES: DurableObjectNamespace<DeviceObject>;
+  CONNECTIONS_PER_ADDRESS: RateLimit;
 }
 
 /** Runs one device's relay on Cloudflare. It sleeps while the device is idle but connected. */
@@ -29,8 +29,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
   readonly #relay: DeviceRelay;
   // Lost when the object sleeps, which only ever resets an idle connection's allowance.
   readonly #limiters = new WeakMap<WebSocket, RateLimiter>();
-  /** Sign-in deadlines. A running timer keeps the object awake, so each is cancelled when done. */
-  readonly #deadlines = new WeakMap<WebSocket, ReturnType<typeof setTimeout>>();
   readonly #stubs = new Map<string, DurableObjectStub<DeviceObject>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -54,11 +52,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     this.#relay.open(this.#connection(server), deviceId, new URL(request.url).host);
-    const deadline = setTimeout(
-      () => server.close(CloseCode.authFailed, 'Sign-in timed out'),
-      AUTH_TIMEOUT_MS,
-    );
-    this.#deadlines.set(server, deadline);
     return new Response(null, {
       status: 101,
       webSocket: client,
@@ -70,10 +63,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
     // Frames can still arrive after the relay has closed a connection.
     if (socket.readyState !== WebSocket.OPEN) return;
     await this.#relay.receive(this.#connection(socket), message);
-  }
-
-  override webSocketClose(socket: WebSocket): void {
-    clearTimeout(this.#deadlines.get(socket) ?? null);
   }
 
   claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode> {
@@ -133,7 +122,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
   }
 
   #connection(socket: WebSocket): Connection {
-    const deadline = this.#deadlines.get(socket);
     let limiter = this.#limiters.get(socket);
     if (!limiter) {
       limiter = new RateLimiter(RATE_LIMIT);
@@ -148,7 +136,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       },
       set state(state) {
         socket.serializeAttachment(state);
-        if (state.status === 'ready') clearTimeout(deadline ?? null);
       },
       send: (text) => {
         // The device may have dropped off while the relay was working on its request.

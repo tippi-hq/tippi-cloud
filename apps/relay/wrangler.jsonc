@@ -10,5 +10,14 @@
   "durable_objects": {
     "bindings": [{ "name": "DEVICES", "class_name": "DeviceObject" }]
   },
+  // New connections from one network address, in each Cloudflare location. Generous, because an
+  // office or a mobile network can share one. The namespace must be unique in the account.
+  "ratelimits": [
+    {
+      "name": "CONNECTIONS_PER_ADDRESS",
+      "namespace_id": "7801",
+      "simple": { "limit": 120, "period": 60 }
+    }
+  ],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceObject"] }]
 }

@@ -13,12 +13,12 @@ Steps are built in order. Each one is usable and tested before the next starts.
 Before launch:
 
 - an outside security review of `docs/protocol.md` and the code behind it
-- a limit on new connections from one network address, so a stranger can't run up costs by connecting
-  with made-up device IDs
+- a usage alert on the Cloudflare account, as a backstop against an attack from many addresses
 
 ## Requirements for later steps
 
 **Self-hosting**
+- The Docker version needs its own limit on new connections from one address. Cloudflare's isn't there.
 - Uploads go to the host's own S3-compatible storage.
 - Upload limits don't apply to self-hosted relays.
 
