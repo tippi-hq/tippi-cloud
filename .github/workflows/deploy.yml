@@ -1,0 +1,35 @@
+name: deploy
+
+# Deploys tippi's own relay. Started by hand, so merging a change never puts it live by itself.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: deploy
+
+jobs:
+  relay:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      # The address is given here and not in wrangler.jsonc, where local runs would take it as their
+      # own and refuse every sign-in.
+      - run: pnpm --filter @tippi/relay exec wrangler deploy --domain relay.tippi.dev
+        env:
+          CLOUDFLARE_ACCOUNT_ID: fdef888a84139c589a2fa13f6e1cc956
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Two devices can pair and talk through the live relay
+        run: |
+          # A new address needs a few minutes for its certificate the first time.
+          curl --retry 30 --retry-all-errors --retry-delay 10 -fsS https://relay.tippi.dev/health
+          pnpm --filter @tippi/relay-client check-relay wss://relay.tippi.dev
