@@ -43,6 +43,8 @@ docs/           the binding docs above
 | Fix formatting | `pnpm format` |
 | Test one package | `pnpm --filter @tippi/client test` |
 | Run the relay locally | `pnpm --filter @tippi/relay dev` |
+| Test a running relay | `pnpm --filter @tippi/relay-client check-relay wss://relay.example.com` |
+| Deploy tippi's relay | Run the `deploy` workflow on `main`, only when asked to |
 | Build the image | `docker build -f apps/relay/Dockerfile -t tippi-relay .` |
 
 Use the Node version in `.nvmrc`. Older versions lack the post-quantum key exchange. Packages import

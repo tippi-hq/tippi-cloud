@@ -4,6 +4,8 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-17",
   "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "relay.tippi.dev", "custom_domain": true }],
   "send_metrics": false,
   // Request logs would record who connects and when. The relay may only log counts.
   "observability": { "enabled": false },
