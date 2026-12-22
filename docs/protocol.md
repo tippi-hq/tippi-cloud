@@ -86,7 +86,7 @@ them went with that connection.
 | Pairing code | works once, for 5 minutes, 5 open at a time |
 | Paired devices | 100 per device |
 | Messages per connection | 50 a second, bursts of 200. Devices pace themselves at 40, bursts of 100 |
-| New connections from one address | about 120 a minute in each Cloudflare location. IPv6 counts by /64 |
+| New connections from one address | about 120 a minute, on Cloudflare in each location. IPv6 counts by /64 |
 | Connections waiting to sign in | 10 per device ID. One more closes the oldest |
 
 ## Between two devices

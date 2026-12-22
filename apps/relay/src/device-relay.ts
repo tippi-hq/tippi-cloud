@@ -35,6 +35,9 @@ export interface RemoteDevice {
   forget(peer: string): Promise<void>;
 }
 
+/** Connections that may be signing in as one device at once. */
+const MAX_WAITING = 10;
+
 type Request = Exclude<ClientFrame, { type: 'auth' }>;
 
 /** Everything the relay does for one device. Each device has its own instance and its own store. */
@@ -47,6 +50,7 @@ export class DeviceRelay implements RemoteDevice {
 
   /** Greets a new connection. It can do nothing until it proves it is the device it says it is. */
   open(connection: Connection, deviceId: string, host: string): void {
+    this.#limitWaiting();
     const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     connection.state = { status: 'challenged', deviceId, host, nonce, since: Date.now() };
     send(connection, { type: 'challenge', nonce });
@@ -142,6 +146,22 @@ export class DeviceRelay implements RemoteDevice {
     this.store.closeInvites();
     connection.state = { status: 'ready', deviceId: state.deviceId, host: state.host };
     send(connection, { type: 'ready' });
+  }
+
+  /**
+   * Makes room for one more sign-in. Anyone who knows an ID can start one, so the oldest goes:
+   * refusing the newest would let a stranger lock the real device out.
+   */
+  #limitWaiting(): void {
+    const waiting = this.connections()
+      .flatMap((connection) => {
+        const { state } = connection;
+        return state.status === 'challenged' ? [{ connection, since: state.since }] : [];
+      })
+      .sort((a, b) => a.since - b.since);
+    for (const { connection } of waiting.slice(0, Math.max(0, waiting.length - MAX_WAITING + 1))) {
+      connection.close(CloseCode.authFailed, 'Too many sign-ins');
+    }
   }
 
   #live(): Connection | undefined {

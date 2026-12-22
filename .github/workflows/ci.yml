@@ -21,3 +21,20 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f apps/relay/Dockerfile -t tippi-relay .
+      - name: The image starts, answers, isn't root, keeps its data and stops cleanly
+        run: |
+          docker run -d --name relay -p 8080:8080 -e PUBLIC_URL=ws://localhost:8080 tippi-relay
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://localhost:8080/health
+          test "$(docker exec relay id -un)" = node
+          docker exec relay test -s /data/relay.db
+          docker stop relay
+          test "$(docker inspect -f '{{.State.ExitCode}}' relay)" = 0
+      - name: The compose example is valid
+        run: RELAY_HOST=relay.example.com docker compose -f apps/relay/compose.yaml config -q

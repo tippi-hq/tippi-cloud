@@ -14,6 +14,7 @@ Read these before you change anything. They are binding.
 | `docs/architecture.md` | The parts, what each may do, and the decisions behind them |
 | `docs/protocol.md` | Pairing, encryption and every message on the wire |
 | `docs/roadmap.md` | What is built, what is next, and what is out of scope |
+| `docs/self-hosting.md` | How people run their own relay. Keep it true when settings change |
 
 If a task needs something these docs don't allow, **stop and propose a change to the doc.** Never
 work around a decision in code. If a requirement is unclear, ask. Don't guess.
@@ -22,7 +23,7 @@ work around a decision in code. If a requirement is unclear, ask. Don't guess.
 
 ```
 apps/
-  relay/        the relay server (Hono on Cloudflare Workers, one Durable Object per device)
+  relay/        the relay server: src/ for Cloudflare and shared code, src/node/ for Docker
 packages/
   protocol/     wire messages, limits and encodings, shared by the relay and every device
   client/       device side: identity, pairing, encryption, connection to the relay
@@ -42,6 +43,7 @@ docs/           the binding docs above
 | Fix formatting | `pnpm format` |
 | Test one package | `pnpm --filter @tippi/client test` |
 | Run the relay locally | `pnpm --filter @tippi/relay dev` |
+| Build the image | `docker build -f apps/relay/Dockerfile -t tippi-relay .` |
 
 Use the Node version in `.nvmrc`. Older versions lack the post-quantum key exchange. Packages import
 each other's build output, so run `pnpm build` after changing `packages/`.
@@ -88,9 +90,10 @@ Breaking any of these is a blocking review comment.
 - Comments explain **why**, never what. Exported functions get one short doc line.
 
 ### Relay
-- Hono does routing only. Relay behaviour lives in `device-relay.ts`, with no Cloudflare or Hono
-  imports, so the Docker version can run the same code.
-- Use the WebSocket Hibernation API, so an idle device costs nothing. State that must survive
+- Relay behaviour lives in `device-relay.ts` and `device-store.ts`, with no Cloudflare, Hono or Node
+  imports. Both versions run it. Never fix something for one of them only without saying why.
+- On Cloudflare, Hono does routing only. In Docker there is no framework.
+- On Cloudflare, use the WebSocket Hibernation API, so an idle device costs nothing. State that must survive
   hibernation goes in the socket's attachment or in storage, never only in memory.
 - SQL is parameterised. Never build it from strings.
 
@@ -110,8 +113,8 @@ Breaking any of these is a blocking review comment.
 - Every behaviour change ships with a test. Every bug fix ships with a test that failed before it.
 - Test behaviour, not implementation.
 - Security rules need tests that attack them: a tampered message, a replay, a stranger, a reused code.
-- Relay tests run in Cloudflare's own runtime. End-to-end tests run two real clients through a real
-  local relay. Don't mock the crypto or the relay.
+- Relay tests run in Cloudflare's own runtime. End-to-end tests run two real clients through each real
+  local relay: Cloudflare's and the one in the Docker image. Don't mock the crypto or the relay.
 
 ## Workflow
 
@@ -134,7 +137,8 @@ Change these only through a docs update.
 
 | Purpose | Tool |
 | --- | --- |
-| Relay | Hono on Cloudflare Workers with Durable Objects |
+| Relay on Cloudflare | Hono on Workers with Durable Objects |
+| Relay in Docker | Node's own HTTP server and SQLite, with `ws` for WebSockets. Bundled by esbuild |
 | Validation | Zod |
 | Package manager | pnpm workspaces |
 | Lint and format | Biome |

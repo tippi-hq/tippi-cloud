@@ -5,8 +5,8 @@ Steps are built in order. Each one is usable and tested before the next starts.
 | Step | What | State |
 | --- | --- | --- |
 | 1 | Pairing and encrypted messages through the relay | Built, not deployed |
-| 2 | Docker image for self-hosting, running the same relay code on Node | Next |
-| 3 | Direct links between devices with WebRTC, using the relay to set them up | |
+| 2 | Docker image for self-hosting, running the same relay code on Node | Built. No published image yet |
+| 3 | Direct links between devices with WebRTC, using the relay to set them up | Next |
 | 4 | File uploads for when there is no direct link | |
 | 5 | Push notifications, App Attest and Play Integrity | With the phone apps |
 
@@ -18,7 +18,6 @@ Before launch:
 ## Requirements for later steps
 
 **Self-hosting**
-- The Docker version needs its own limit on new connections from one address. Cloudflare's isn't there.
 - Uploads go to the host's own S3-compatible storage.
 - Upload limits don't apply to self-hosted relays.
 

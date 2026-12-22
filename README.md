@@ -23,9 +23,10 @@ pnpm --filter @tippi/relay dev      # run the relay locally on Cloudflare's own 
 
 | Path | What it is |
 | --- | --- |
-| `apps/relay` | The relay server, on Cloudflare Workers with Hono |
+| `apps/relay` | The relay server, for Cloudflare Workers and Docker |
 | `packages/protocol` | The messages devices and the relay exchange |
 | `packages/client` | What a device runs: identity, pairing and encryption |
+| [`docs/self-hosting.md`](docs/self-hosting.md) | How to run your own relay with Docker |
 | `docs/` | How it works and why. Start with [`architecture.md`](docs/architecture.md) |
 
 ## Contribute

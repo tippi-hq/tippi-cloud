@@ -5,18 +5,24 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "build": "pnpm build:worker && pnpm build:node",
+    "build:worker": "wrangler deploy --dry-run --outdir dist/worker",
+    "build:node": "esbuild src/node/main.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/node/main.cjs",
     "dev": "wrangler dev",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@tippi/relay-protocol": "workspace:*",
-    "hono": "5.0.5"
+    "hono": "5.0.5",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
     "@cloudflare/workers-types": "5.20261217.1",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
     "wrangler": "4.177.0"
   }
 }
