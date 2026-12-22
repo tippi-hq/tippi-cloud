@@ -3,7 +3,9 @@
  * half of an IPv6 one, whose other half anyone can change at will.
  */
 export function addressBlock(address: string): string {
-  if (!address.includes(':')) return address;
+  // Node writes an IPv4 address this way when the server also listens on IPv6.
+  const ipv4 = address.replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!ipv4.includes(':')) return ipv4;
   const [start = '', end] = address.split('::');
   const groups = start === '' ? [] : start.split(':');
   if (end !== undefined) {

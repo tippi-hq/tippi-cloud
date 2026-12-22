@@ -7,7 +7,7 @@ It is the first service in tippi cloud, and anyone can host it.
 
 | Part | Runs on | Does |
 | --- | --- | --- |
-| `apps/relay` | Cloudflare Workers | Signs devices in, records pairings, passes on encrypted messages |
+| `apps/relay` | Cloudflare Workers, or Node in Docker | Signs devices in, records pairings, passes on encrypted messages |
 | `packages/client` | Each device | Holds the keys. Pairs, encrypts, decrypts, talks to the relay |
 | `packages/protocol` | Both | Message schemas, limits, encodings and the bytes a device signs to sign in |
 
@@ -22,16 +22,31 @@ It is the first service in tippi cloud, and anyone can host it.
 
 ## The relay
 
-- **One Durable Object per device**, named by the device's ID. It holds the device's connection and
-  its own small SQLite database, so there is no central table of users.
 - **It stores two things:** which devices this one is paired with, and its open pairing codes. A
   pairing code is stored by an ID that can't be turned back into the code. Messages are never stored.
-- **Both lists must agree.** Device A's object checks that B is on A's list, and B's object checks
-  that A is on B's, before anything is delivered.
+- **Both lists must agree.** Device A's side checks that B is on A's list, and B's side checks that
+  A is on B's, before anything is delivered.
+- **The behaviour is in `device-relay.ts` and `device-store.ts`,** which know nothing about where they
+  run. Both versions below use them, and the same end-to-end tests run against both.
+
+### On Cloudflare
+
+- **One Durable Object per device**, named by the device's ID. It holds the device's connection and
+  its own small SQLite database, so there is no central table of users.
 - **Idle devices cost nothing.** Connections use WebSocket hibernation: the object sleeps and the
   connection stays open. That includes one that never signs in, so no timer may run while it waits.
-- **The behaviour is in `device-relay.ts`,** which knows nothing about Cloudflare. `device-object.ts`
-  connects it to Cloudflare. A Docker version will connect the same code to Node.
+- `device-object.ts` connects the shared code to Cloudflare, and `worker.ts` routes to it.
+
+### In Docker
+
+- **One Node process and one SQLite file** for all devices. Every row says which device it belongs to.
+  Connections are in memory, so there can only be one copy running.
+- **What Cloudflare does for the hosted relay, `src/node/` does itself:** it caps new connections from
+  one address, drops connections that are dead or never sign in, and cuts off a device that stops
+  reading before its unsent messages fill the memory.
+- **The relay's address comes from its settings,** never from the request. Devices sign that address.
+  Believing the request would let a dishonest relay reuse a sign-in here.
+- **It speaks plain HTTP.** A proxy in front adds HTTPS. See [`self-hosting.md`](self-hosting.md).
 
 ## The device
 
@@ -59,4 +74,4 @@ It is the first service in tippi cloud, and anyone can host it.
 | Nothing stored for offline devices | The sender keeps the message. The relay has nothing to lose or hand over |
 | Device IDs stay out of URLs | Proxies and access logs record URLs |
 | No TURN server | The relay itself carries what a direct link can't |
-| Hono, not NestJS | It is small and runs on both Workers and Node |
+| Hono on Cloudflare, plain Node in Docker | The Node version has two routes, so a framework would only add code |

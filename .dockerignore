@@ -1,0 +1,14 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.npmrc
+!tsconfig.base.json
+!LICENSE
+!apps
+!packages
+**/node_modules
+**/dist
+**/.wrangler
+**/.dev.vars*
+**/.env*

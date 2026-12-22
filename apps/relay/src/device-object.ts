@@ -1,7 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  CloseCode,
-  DeviceId,
   MAX_PEERS,
   RATE_LIMIT,
   RateLimiter,
@@ -15,9 +13,7 @@ import {
   type RemoteDevice,
 } from './device-relay.js';
 import { DeviceStore } from './device-store.js';
-
-/** Connections that may be signing in as one device at once. */
-const MAX_WAITING = 10;
+import { offeredDeviceId } from './offered-device.js';
 
 export interface Env {
   DEVICES: DurableObjectNamespace<DeviceObject>;
@@ -33,7 +29,8 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const store = new DeviceStore((query, ...params) =>
+    // This database holds one device only, so its rows don't need to say which.
+    const store = new DeviceStore('', (query, ...params) =>
       ctx.storage.sql.exec(query, ...params).toArray(),
     );
     this.#relay = new DeviceRelay(
@@ -45,9 +42,8 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const deviceId = offeredDeviceId(request);
+    const deviceId = offeredDeviceId(request.headers.get('Sec-WebSocket-Protocol'));
     if (!deviceId) return new Response('Bad request', { status: 400 });
-    this.#limitWaiting();
 
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
@@ -99,22 +95,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
     };
   }
 
-  /**
-   * Makes room for one more sign-in. Anyone who knows an ID can start one, so the oldest goes:
-   * refusing the newest would let a stranger lock the real device out.
-   */
-  #limitWaiting(): void {
-    const waiting = this.#openSockets()
-      .flatMap((socket) => {
-        const state = stateOf(socket);
-        return state?.status === 'challenged' ? [{ socket, since: state.since }] : [];
-      })
-      .sort((a, b) => a.since - b.since);
-    for (const { socket } of waiting.slice(0, Math.max(0, waiting.length - MAX_WAITING + 1))) {
-      socket.close(CloseCode.authFailed, 'Too many sign-ins');
-    }
-  }
-
   #openSockets(): WebSocket[] {
     return this.ctx
       .getWebSockets()
@@ -144,14 +124,6 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       close: (code, reason) => socket.close(code, reason),
     };
   }
-}
-
-/** Reads the device ID that a connection request offers beside the subprotocol. */
-export function offeredDeviceId(request: Request): string | undefined {
-  const offered = request.headers.get('Sec-WebSocket-Protocol')?.split(',') ?? [];
-  const [protocol, deviceId, ...rest] = offered.map((value) => value.trim());
-  if (protocol !== SUBPROTOCOL || rest.length > 0) return undefined;
-  return DeviceId.safeParse(deviceId).data;
 }
 
 function stateOf(socket: WebSocket): ConnectionState | null {
