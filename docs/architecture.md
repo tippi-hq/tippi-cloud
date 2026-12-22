@@ -29,7 +29,7 @@ It is the first service in tippi cloud, and anyone can host it.
 - **Both lists must agree.** Device A's object checks that B is on A's list, and B's object checks
   that A is on B's, before anything is delivered.
 - **Idle devices cost nothing.** Connections use WebSocket hibernation: the object sleeps and the
-  connection stays open.
+  connection stays open. That includes one that never signs in, so no timer may run while it waits.
 - **The behaviour is in `device-relay.ts`,** which knows nothing about Cloudflare. `device-object.ts`
   connects it to Cloudflare. A Docker version will connect the same code to Node.
 

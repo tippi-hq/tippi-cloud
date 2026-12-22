@@ -1,0 +1,378 @@
+import { createExecutionContext, evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import {
+  AUTH_TIMEOUT_MS,
+  authBytes,
+  type ClientFrame,
+  CloseCode,
+  deviceIdFor,
+  INVITE_TTL_MS,
+  MAX_PAYLOAD_BYTES,
+  RATE_LIMIT,
+  RelayFrame,
+  SUBPROTOCOL,
+  toBase64Url,
+} from '@tippi/relay-protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Env } from '../src/device-object.js';
+import worker from '../src/worker.js';
+
+const testEnv = env as unknown as Env;
+const HOST = 'relay.test';
+const randomId = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+const payload = toBase64Url(new Uint8Array([1, 2, 3]));
+
+/** A device that speaks the raw protocol, so tests can also send things a real one never would. */
+class TestDevice {
+  readonly #frames: RelayFrame[] = [];
+  readonly #waiting: ((frame: RelayFrame) => void)[] = [];
+  readonly closed: Promise<number>;
+  #nextId = 0;
+
+  private constructor(
+    readonly id: string,
+    private readonly keys: CryptoKeyPair,
+    private readonly publicKey: string,
+    private readonly socket: WebSocket,
+  ) {
+    this.closed = new Promise((resolve) => {
+      socket.addEventListener('close', ({ code }) => resolve(code));
+    });
+    socket.addEventListener('message', ({ data }) => {
+      const frame = RelayFrame.parse(JSON.parse(String(data)));
+      const waiting = this.#waiting.shift();
+      if (waiting) waiting(frame);
+      else this.#frames.push(frame);
+    });
+    socket.accept();
+  }
+
+  static async open(claimedId?: string, keys?: CryptoKeyPair): Promise<TestDevice> {
+    const pair =
+      keys ??
+      ((await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair);
+    const raw = new Uint8Array(
+      (await crypto.subtle.exportKey('raw', pair.publicKey)) as ArrayBuffer,
+    );
+    const id = claimedId ?? (await deviceIdFor(raw));
+    const response = await connect(`${SUBPROTOCOL}, ${id}`);
+    if (!response.webSocket) throw new Error(`Refused with ${response.status}`);
+    return new TestDevice(id, pair, toBase64Url(raw), response.webSocket);
+  }
+
+  static async signedIn(keys?: CryptoKeyPair): Promise<TestDevice> {
+    const device = await TestDevice.open(undefined, keys);
+    await device.signIn();
+    expect(await device.next()).toEqual({ type: 'ready' });
+    return device;
+  }
+
+  async signIn(host = HOST): Promise<void> {
+    const challenge = await this.next();
+    if (challenge.type !== 'challenge') throw new Error('Expected a challenge');
+    const signature = await crypto.subtle.sign(
+      'Ed25519',
+      this.keys.privateKey,
+      authBytes(host, this.id, challenge.nonce),
+    );
+    this.send({
+      type: 'auth',
+      publicKey: this.publicKey,
+      signature: toBase64Url(new Uint8Array(signature)),
+    });
+  }
+
+  reconnect(): Promise<TestDevice> {
+    return TestDevice.signedIn(this.keys);
+  }
+
+  next(): Promise<RelayFrame> {
+    const frame = this.#frames.shift();
+    return frame ? Promise.resolve(frame) : new Promise((resolve) => this.#waiting.push(resolve));
+  }
+
+  send(frame: ClientFrame): void {
+    this.socket.send(JSON.stringify(frame));
+  }
+
+  raw(data: string | ArrayBuffer): void {
+    this.socket.send(data);
+  }
+
+  close(): void {
+    this.socket.close();
+  }
+
+  /** Sends a request and returns the relay's answer: 'ok' or an error code. */
+  async ask(request: Record<string, unknown> & { type: ClientFrame['type'] }): Promise<string> {
+    this.send({ ...request, id: this.#nextId++ } as ClientFrame);
+    const answer = await this.next();
+    if (answer.type === 'error') return answer.code;
+    return answer.type;
+  }
+}
+
+async function connect(protocols: string | undefined, address = randomId()): Promise<Response> {
+  const headers = new Headers({ Upgrade: 'websocket', 'CF-Connecting-IP': address });
+  if (protocols) headers.set('Sec-WebSocket-Protocol', protocols);
+  const request = new Request(`https://${HOST}/v1/connect`, { headers });
+  return worker.fetch(request, testEnv, createExecutionContext());
+}
+
+/** Two devices that joined with a code but haven't confirmed yet. */
+async function joined() {
+  const host = await TestDevice.signedIn();
+  const guest = await TestDevice.signedIn();
+  const invite = randomId();
+  expect(await host.ask({ type: 'invite', invite })).toBe('ok');
+  expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('ok');
+  expect(await host.next()).toEqual({ type: 'joined', peer: guest.id, invite });
+  return { host, guest, invite };
+}
+
+async function paired() {
+  const { host, guest } = await joined();
+  expect(await host.ask({ type: 'confirm', peer: guest.id })).toBe('ok');
+  expect(await guest.ask({ type: 'confirm', peer: host.id })).toBe('ok');
+  return { host, guest };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('signing in', () => {
+  it('accepts a device that holds the key behind its ID', async () => {
+    await TestDevice.signedIn();
+  });
+
+  it('refuses a device that claims another ID', async () => {
+    const impostor = await TestDevice.open(randomId());
+    await impostor.signIn();
+    expect(await impostor.closed).toBe(CloseCode.authFailed);
+  });
+
+  it('refuses a sign-in made for another relay', async () => {
+    const device = await TestDevice.open();
+    await device.signIn('evil-relay.test');
+    expect(await device.closed).toBe(CloseCode.authFailed);
+  });
+
+  it('refuses requests before signing in', async () => {
+    const device = await TestDevice.open();
+    device.send({ type: 'invite', id: 0, invite: randomId() });
+    expect(await device.closed).toBe(CloseCode.authFailed);
+  });
+
+  it('keeps the newest connection of a device', async () => {
+    const first = await TestDevice.signedIn();
+    const second = await first.reconnect();
+    expect(await first.closed).toBe(CloseCode.replaced);
+    expect(await second.ask({ type: 'invite', invite: randomId() })).toBe('ok');
+  });
+
+  it("doesn't let an unproven connection push out the real one", async () => {
+    const real = await TestDevice.signedIn();
+    const impostor = await TestDevice.open(real.id);
+    await impostor.signIn();
+    expect(await impostor.closed).toBe(CloseCode.authFailed);
+    expect(await real.ask({ type: 'invite', invite: randomId() })).toBe('ok');
+  });
+
+  it("doesn't let a crowd of unproven connections lock the real device out", async () => {
+    const real = await TestDevice.signedIn();
+    const crowd: TestDevice[] = [];
+    for (let count = 0; count < 12; count++) crowd.push(await TestDevice.open(real.id));
+    expect(await crowd[0]?.closed).toBe(CloseCode.authFailed);
+    const again = await real.reconnect();
+    expect(await again.ask({ type: 'invite', invite: randomId() })).toBe('ok');
+  });
+
+  it('stores nothing for an ID nobody signs in with', async () => {
+    const id = randomId();
+    await TestDevice.open(id);
+    const tables = await runInDurableObject(testEnv.DEVICES.getByName(id), (_object, { storage }) =>
+      storage.sql
+        .exec(`SELECT name FROM sqlite_master WHERE name IN ('peers', 'invites')`)
+        .toArray(),
+    );
+    expect(tables).toEqual([]);
+  });
+
+  it.each([undefined, SUBPROTOCOL, `${SUBPROTOCOL}, nope`, `other, ${randomId()}`])(
+    'refuses a connection offering %s',
+    async (protocols) => {
+      expect((await connect(protocols)).status).toBe(400);
+    },
+  );
+});
+
+describe('pairing', () => {
+  it('lets a code be used once', async () => {
+    const { host, invite } = await joined();
+    const second = await TestDevice.signedIn();
+    expect(await second.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
+    expect(await second.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+  });
+
+  it('refuses a code nobody opened', async () => {
+    const host = await TestDevice.signedIn();
+    const guest = await TestDevice.signedIn();
+    const join = { type: 'join', host: host.id, invite: randomId() } as const;
+    expect(await guest.ask(join)).toBe('invite_invalid');
+  });
+
+  it('refuses an expired code', async () => {
+    const host = await TestDevice.signedIn();
+    const guest = await TestDevice.signedIn();
+    const invite = randomId();
+    await host.ask({ type: 'invite', invite });
+    vi.useFakeTimers({ now: Date.now() + INVITE_TTL_MS, toFake: ['Date'] });
+    expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
+  });
+
+  it('closes open codes when the device showing them reconnects', async () => {
+    const host = await TestDevice.signedIn();
+    const guest = await TestDevice.signedIn();
+    const invite = randomId();
+    await host.ask({ type: 'invite', invite });
+    await host.reconnect();
+    expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
+  });
+
+  it("doesn't tell a stranger whether a device is online", async () => {
+    const guest = await TestDevice.signedIn();
+    const offline = { type: 'join', host: randomId(), invite: randomId() } as const;
+    expect(await guest.ask(offline)).toBe('invite_invalid');
+  });
+
+  it('survives a wrong code sent at the same time as the right one', async () => {
+    const host = await TestDevice.signedIn();
+    const guest = await TestDevice.signedIn();
+    const invite = randomId();
+    await host.ask({ type: 'invite', invite });
+    guest.send({ type: 'join', id: 1, host: host.id, invite });
+    guest.send({ type: 'join', id: 2, host: host.id, invite: randomId() });
+    const answers = [await guest.next(), await guest.next()];
+    expect(answers).toContainEqual({ type: 'ok', id: 1 });
+    expect(answers).toContainEqual({ type: 'error', id: 2, code: 'invite_invalid' });
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('ok');
+  });
+
+  it('ends a pairing that neither device confirms in time', async () => {
+    const { host, guest } = await joined();
+    vi.useFakeTimers({ now: Date.now() + INVITE_TTL_MS, toFake: ['Date'] });
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+  });
+
+  it('keeps a confirmed pairing', async () => {
+    const { host, guest } = await paired();
+    vi.useFakeTimers({ now: Date.now() + INVITE_TTL_MS, toFake: ['Date'] });
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('ok');
+    expect(await host.next()).toEqual({ type: 'message', from: guest.id, payload });
+  });
+
+  it('limits open codes', async () => {
+    const host = await TestDevice.signedIn();
+    for (let count = 0; count < 5; count++) await host.ask({ type: 'invite', invite: randomId() });
+    expect(await host.ask({ type: 'invite', invite: randomId() })).toBe('too_many_invites');
+  });
+
+  it('stops messages both ways after either device unpairs', async () => {
+    const { host, guest } = await paired();
+    expect(await guest.ask({ type: 'unpair', peer: host.id })).toBe('ok');
+    expect(await host.next()).toEqual({ type: 'unpaired', peer: guest.id });
+    expect(await host.ask({ type: 'send', to: guest.id, payload })).toBe('not_paired');
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+  });
+});
+
+describe('messages', () => {
+  it('refuses a stranger, even one that adds the device to its own list', async () => {
+    const { host } = await paired();
+    const stranger = await TestDevice.signedIn();
+    expect(await stranger.ask({ type: 'confirm', peer: host.id })).toBe('not_paired');
+    expect(await stranger.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+  });
+
+  it('says when the other device is offline', async () => {
+    const { host, guest } = await paired();
+    host.close();
+    await vi.waitFor(async () => {
+      expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('offline');
+    });
+  });
+
+  it('delivers many messages in order', async () => {
+    const { host, guest } = await paired();
+    const sent = Array.from({ length: 100 }, (_, index) => toBase64Url(Uint8Array.of(index)));
+    sent.forEach((each, id) => {
+      guest.send({ type: 'send', id, to: host.id, payload: each });
+    });
+    const received = await Promise.all(sent.map(() => host.next()));
+    expect(received.map((frame) => frame.type === 'message' && frame.payload)).toEqual(sent);
+  });
+
+  it('carries the largest message', async () => {
+    const { host, guest } = await paired();
+    const largest = toBase64Url(new Uint8Array(MAX_PAYLOAD_BYTES));
+    expect(await guest.ask({ type: 'send', to: host.id, payload: largest })).toBe('ok');
+    expect(await host.next()).toMatchObject({ type: 'message', payload: largest });
+  });
+
+  it('still knows a device and its peers after sleeping', async () => {
+    const { host, guest } = await paired();
+    const { DEVICES } = testEnv;
+    await evictDurableObject(DEVICES.getByName(host.id));
+    await evictDurableObject(DEVICES.getByName(guest.id));
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('ok');
+    expect(await host.next()).toEqual({ type: 'message', from: guest.id, payload });
+  });
+});
+
+describe('abuse', () => {
+  it('limits new connections from one address, and only from that one', async () => {
+    const attempt = (address: string) => connect(`${SUBPROTOCOL}, ${randomId()}`, address);
+    const statuses: number[] = [];
+    for (let count = 0; count < 150; count++) {
+      // An attacker with IPv6 can use a new address each time, all from the same block.
+      statuses.push((await attempt(`2001:db8:1:2::${count.toString(16)}`)).status);
+    }
+    expect(statuses.slice(0, 100).every((status) => status === 101)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
+    expect((await attempt('2001:db8:1:3::1')).status).toBe(101);
+  });
+
+  it('refuses a sign-in that comes too late', async () => {
+    const device = await TestDevice.open();
+    vi.useFakeTimers({ now: Date.now() + AUTH_TIMEOUT_MS, toFake: ['Date'] });
+    await device.signIn();
+    expect(await device.closed).toBe(CloseCode.authFailed);
+  });
+
+  it('lets the relay sleep while a connection waits to sign in', async () => {
+    const device = await TestDevice.open();
+    // This only finishes once nothing keeps the object awake.
+    await evictDurableObject(testEnv.DEVICES.getByName(device.id));
+    await device.signIn();
+    expect(await device.next()).toEqual({ type: 'ready' });
+  });
+
+  it.each(['{', '{"type":"message"}', new ArrayBuffer(8), 'x'.repeat(100_000)])(
+    'closes a connection that sends something invalid',
+    async (data) => {
+      const device = await TestDevice.signedIn();
+      device.raw(data);
+      expect(await device.closed).toBe(CloseCode.badFrame);
+    },
+  );
+
+  it('closes a connection that sends too fast', async () => {
+    const device = await TestDevice.signedIn();
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    for (let id = 0; id <= RATE_LIMIT.burst; id++) {
+      device.send({ type: 'unpair', id, peer: randomId() });
+    }
+    expect(await device.closed).toBe(CloseCode.rateLimited);
+  });
+});

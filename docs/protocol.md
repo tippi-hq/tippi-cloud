@@ -53,8 +53,9 @@ which keeps the ID out of the URL. Frames are JSON, defined in `packages/protoco
 3. The relay checks that the key hashes to the ID and that the signature is right, then sends `ready`.
 
 The host is in the signature so that a dishonest relay can't use a device's answer to sign in to
-another relay. A device has 10 seconds to sign in. Once it has, its older connection is closed, and so
-are any pairing codes it had open, because the secrets behind them went with that connection.
+another relay. A device has 10 seconds to sign in; a later answer is refused. Once it has signed in,
+its older connection is closed, and so are any pairing codes it had open, because the secrets behind
+them went with that connection.
 
 **Requests.** Each has a number, and the relay answers `ok` or `error` with that number.
 
@@ -85,6 +86,7 @@ are any pairing codes it had open, because the secrets behind them went with tha
 | Pairing code | works once, for 5 minutes, 5 open at a time |
 | Paired devices | 100 per device |
 | Messages per connection | 50 a second, bursts of 200. Devices pace themselves at 40, bursts of 100 |
+| New connections from one address | about 120 a minute in each Cloudflare location. IPv6 counts by /64 |
 | Connections waiting to sign in | 10 per device ID. One more closes the oldest |
 
 ## Between two devices
