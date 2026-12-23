@@ -15,7 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check-relay": "node test/check-relay.ts",
-    "make-vectors": "node test/make-vectors.ts"
+    "make-vectors": "node test/make-vectors.ts && pnpm -w exec biome format --write packages/client/test-vectors"
   },
   "dependencies": {
     "@noble/curves": "2.5.2",
