@@ -32,6 +32,8 @@ class Device {
   link!: DeviceLink;
   /** Runs before a pairing is saved, so tests can slow it down or make it fail. */
   beforeSaving: () => Promise<void> = async () => undefined;
+  /** Runs before a pairing is deleted. */
+  beforeDeleting: () => Promise<void> = async () => undefined;
   /** Runs when someone uses this device's code. */
   codeUsed: (peer: string) => void = () => undefined;
 
@@ -54,7 +56,10 @@ class Device {
         await this.beforeSaving();
         this.secrets.set(peer, secret);
       },
-      delete: async (peer) => void this.secrets.delete(peer),
+      delete: async (peer) => {
+        await this.beforeDeleting();
+        this.secrets.delete(peer);
+      },
     };
     this.link = await DeviceLink.connect({
       identity: this.identity,
@@ -233,6 +238,28 @@ describe.each([
       expect(mac.paired).toEqual([phone.id]);
     });
   });
+
+  it.each(['unpair', 'cancelPairing'] as const)(
+    'a device can use a new code while %s still forgets it',
+    async (end) => {
+      const { mac, phone } = await pairedDevices();
+      if (end === 'cancelPairing') {
+        // Pairing again, and given up on.
+        const used = new Promise<void>((resolve) => {
+          mac.codeUsed = () => resolve();
+        });
+        mac.beforeSaving = () => new Promise((resolve) => setTimeout(resolve, 20));
+        phone.link.pair(await mac.link.createPairingCode()).catch(() => undefined);
+        await used;
+      }
+      mac.beforeDeleting = () => new Promise((resolve) => setTimeout(resolve, 200));
+      const ended = mac.link[end](phone.id);
+      await phone.link.pair(await mac.link.createPairingCode());
+      await ended;
+      await phone.link.send(mac.id, text('paired anew'));
+      expect(mac.received).toEqual(['paired anew']);
+    },
+  );
 
   describe('a pairing code', () => {
     it('works once', async () => {

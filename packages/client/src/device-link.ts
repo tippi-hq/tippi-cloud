@@ -22,6 +22,9 @@ import { TypedPairing } from './typed-pairing.js';
 /** Names are short, so two devices can pick the same one. This many times in a row is no accident. */
 const MAX_NAME_TRIES = 5;
 
+/** Far more than an honest relay passes on in the moment it takes to forget a device. */
+const MAX_HELD_EVENTS = 200;
+
 /**
  * Typed codes that led to a device. They are used up, so a relay that finds one again is lying to get
  * another guess. Kept outside the connection, because the relay can end that whenever it likes.
@@ -59,6 +62,12 @@ interface OpenSecret {
   readonly expiresAt: number;
 }
 
+/** A device that is being forgotten, and what the relay said about it meanwhile. */
+interface Forgetting {
+  readonly done: Promise<void>;
+  readonly held: RelayEvent[];
+}
+
 /** One device's connection to all the devices it is paired with. */
 export class DeviceLink {
   #relay: RelayConnection | undefined;
@@ -70,8 +79,9 @@ export class DeviceLink {
   /** Pairings being saved, which goes on if the connection ends. */
   readonly #saving = new Map<string, Promise<void>>();
   /** Devices being forgotten. Nothing they send counts until that is done. */
-  readonly #forgetting = new Map<string, Promise<void>>();
+  readonly #forgetting = new Map<string, Forgetting>();
   #withdrawals = 0;
+  #closed = false;
   readonly #typed: TypedPairing;
 
   private constructor(private readonly options: DeviceLinkOptions) {
@@ -158,10 +168,9 @@ export class DeviceLink {
     this.withdrawCodes();
     const open = [...this.#pairing.keys()].filter((peer) => this.#openPairing(peer));
     const peers = new Set([...open, ...this.#saving.keys(), ...this.#typed.pairing()]);
-    for (const peer of peers) void this.#forget(peer);
+    const unpaired = [...peers].map((peer) => this.unpair(peer));
     // Also those that were already being forgotten.
-    await Promise.all(this.#forgetting.values());
-    await Promise.all([...peers].map((peer) => this.#tellUnpaired(peer)));
+    await allDone([...unpaired, ...[...this.#forgetting.values()].map(({ done }) => done)]);
   }
 
   /**
@@ -217,13 +226,10 @@ export class DeviceLink {
 
   /** Ends a pairing, on both devices. */
   async unpair(peer: string): Promise<void> {
-    // Forgotten here first, so the pairing is over even if the relay can't be reached.
-    await this.#forget(peer);
-    await this.#tellUnpaired(peer);
-  }
-
-  #tellUnpaired(peer: string): Promise<void> {
-    return this.#connection().request({ type: 'unpair', peer });
+    // Forgotten here first, so the pairing is over even if the relay can't be reached. The relay is told
+    // without waiting for that: told later, it would end a new pairing the peer has started since.
+    const forgotten = this.#forget(peer);
+    await allDone([forgotten, this.#connection().request({ type: 'unpair', peer })]);
   }
 
   close(): void {
@@ -242,8 +248,8 @@ export class DeviceLink {
     const forgetting = this.#forgetting.get(event.type === 'message' ? event.from : event.peer);
     if (forgetting) {
       // It could still find the old secret. Kept in order, because the device may be pairing anew.
-      const later = () => this.#onEvent(event);
-      forgetting.then(later, later);
+      forgetting.held.push(event);
+      if (forgetting.held.length > MAX_HELD_EVENTS) this.close();
       return;
     }
     switch (event.type) {
@@ -307,7 +313,10 @@ export class DeviceLink {
   /** What this peer may pair with, until it expires. */
   #openPairing(peer: string): OpenSecret | undefined {
     const pairing = this.#pairing.get(peer);
-    return pairing && pairing.expiresAt > Date.now() ? pairing : undefined;
+    if (!pairing || pairing.expiresAt > Date.now()) return pairing;
+    // Not only passed over, or it would work again if the clock were set back.
+    this.#pairing.delete(peer);
+    return undefined;
   }
 
   async #finishPairing(
@@ -342,7 +351,7 @@ export class DeviceLink {
     this.#pairing.delete(peer);
     this.#typed.forget(peer);
     const running = this.#forgetting.get(peer);
-    if (running) return running;
+    if (running) return running.done;
     const link = this.#links.get(peer);
     this.#links.delete(peer);
     const forget = async () => {
@@ -350,12 +359,20 @@ export class DeviceLink {
       await this.#saving.get(peer);
       await this.options.peers.delete(peer);
     };
-    const forgetting = forget().finally(() => this.#forgetting.delete(peer));
-    this.#forgetting.set(peer, forgetting);
-    return forgetting;
+    const done = forget();
+    const held: RelayEvent[] = [];
+    this.#forgetting.set(peer, { done, held });
+    const carryOn = () => {
+      this.#forgetting.delete(peer);
+      // After the connection has ended, none of it matters any more.
+      for (const event of held) if (!this.#closed) this.#onEvent(event);
+    };
+    done.then(carryOn, carryOn);
+    return done;
   }
 
   #onClosed(): void {
+    this.#closed = true;
     for (const link of this.#links.values()) void link.dispose(new LinkError('closed'));
     this.#links.clear();
     this.#typed.close();
@@ -366,4 +383,10 @@ export class DeviceLink {
     if (!this.#relay) throw new LinkError('closed');
     return this.#relay;
   }
+}
+
+/** Waits for all of them, also when one fails, and then fails with the first error. */
+async function allDone(work: Promise<void>[]): Promise<void> {
+  const failed = (await Promise.allSettled(work)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
 }

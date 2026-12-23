@@ -45,8 +45,10 @@ export class TypedPairing {
 
   /** Peers that have used a code and haven't been answered yet. */
   pairing(): string[] {
-    const trying = [...this.#trying].filter(([, { expiresAt }]) => expiresAt > Date.now());
-    return [...trying.map(([peer]) => peer), ...this.#answering.keys()];
+    for (const [peer, { expiresAt }] of this.#trying) {
+      if (expiresAt <= Date.now()) this.#trying.delete(peer);
+    }
+    return [...this.#trying.keys(), ...this.#answering.keys()];
   }
 
   /** The relay says this peer has used a code. Returns whether this device was showing it. */

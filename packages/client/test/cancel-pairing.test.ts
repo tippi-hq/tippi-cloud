@@ -43,6 +43,8 @@ async function start() {
   const secrets = new Map<string, Bytes>();
   const received: string[] = [];
   const paired: string[] = [];
+  const used: string[] = [];
+  let closed = false;
   /** Every secret the computer ever saved. */
   const saved: Bytes[] = [];
   const hold = {
@@ -88,13 +90,17 @@ async function start() {
     },
     onMessage: async (_peer, message) => void received.push(new TextDecoder().decode(message)),
     onPaired: (peer) => paired.push(peer),
+    onCodeUsed: (peer) => used.push(peer),
+    onClosed: () => {
+      closed = true;
+    },
   });
   // So that there is a relay to speak for before the first code.
   await link.unpair(phone.deviceId);
 
   let pairingSecret: Bytes | undefined;
-  const send = (bytes: Uint8Array) =>
-    tell({ type: 'message', from: phone.deviceId, payload: toBase64Url(bytes) });
+  const send = (bytes: Uint8Array, from = phone.deviceId) =>
+    tell({ type: 'message', from, payload: toBase64Url(bytes) });
   const newPhoneLink = () =>
     new PeerLink({
       identity: phone,
@@ -111,13 +117,15 @@ async function start() {
     secrets,
     received,
     paired,
+    used,
+    isClosed: () => closed,
     hold,
     frames,
     answers,
     phone: phone.deviceId,
     hangUp: () => hangUp(),
-    unpairedByPhone: () => tell({ type: 'unpaired', peer: phone.deviceId }),
-    join: (invite = lastInvite) => tell({ type: 'joined', peer: phone.deviceId, invite }),
+    unpairedByPhone: (peer = phone.deviceId) => tell({ type: 'unpaired', peer }),
+    join: (invite = lastInvite, peer = phone.deviceId) => tell({ type: 'joined', peer, invite }),
     /** Scans a code the relay says this phone used, and starts pairing. */
     scan(code: string): Promise<string> {
       pairingSecret = parsePairingCode(code)?.secret;
@@ -128,13 +136,13 @@ async function start() {
       );
     },
     /** Sends the right guess at a typed code. */
-    async guess(typed: string): Promise<void> {
+    async guess(typed: string, from = phone.deviceId): Promise<void> {
       const code = parseTypedCode(typed);
       if (!code) throw new Error('Not a typed code');
       const sessionId = crypto.getRandomValues(new Uint8Array(16));
-      const context = { code, typing: phone.deviceId, showing: mac.deviceId, sessionId };
+      const context = { code, typing: from, showing: mac.deviceId, sessionId };
       const { start: body } = await startCode(context);
-      send(encodeEnvelope({ kind: Kind.codeStart, sessionId, body }));
+      send(encodeEnvelope({ kind: Kind.codeStart, sessionId, body }), from);
     },
     /** Sends a message in a new session, as a phone that thinks it is paired would. */
     sendMessage(message: string): Promise<void> {
@@ -229,6 +237,96 @@ it('a pairing that is saved after the connection dropped is not kept', async () 
   await settle();
   expect([setup.secrets.size, setup.paired]).toEqual([0, []]);
   await expect(setup.link.cancelPairing()).resolves.toBeUndefined();
+});
+
+it('cancelling waits for a device that was already being forgotten', async () => {
+  const setup = await start();
+  await pair(setup);
+  const deleting = new Gate();
+  setup.hold.deleting = deleting.pass;
+  setup.unpairedByPhone();
+  await deleting.reached;
+  const cancelled = setup.link.cancelPairing().then(() => setup.secrets.size);
+  await settle();
+  deleting.open();
+  expect(await cancelled).toBe(0);
+});
+
+it('cancelling still ends every pairing, and tells the relay, when deleting one fails', async () => {
+  const setup = await start();
+  const other = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const failing = new Gate();
+  setup.hold.deleting = async () => {
+    await failing.pass();
+    throw new Error('storage is locked');
+  };
+  setup.unpairedByPhone(other);
+  await setup.link.createPairingCode();
+  setup.join();
+  const deleting = new Gate();
+  setup.hold.deleting = deleting.pass;
+  const asked = setup.frames.length;
+  let failed = false;
+  const cancelled = setup.link.cancelPairing().catch(() => {
+    failed = true;
+  });
+  failing.open();
+  await settle();
+  expect(failed).toBe(false);
+  expect(setup.frames.slice(asked)).toMatchObject([{ type: 'unpair', peer: setup.phone }]);
+  deleting.open();
+  await cancelled;
+  expect(failed).toBe(true);
+});
+
+it('a cancelled code stays dead when the clock is set back', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const setup = await start();
+  const now = Date.now();
+  const scan = await setup.link.createPairingCode();
+  setup.join();
+  const other = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const typed = await setup.link.createTypedCode();
+  setup.join(undefined, other);
+  vi.setSystemTime(now + INVITE_TTL_MS);
+  await setup.link.cancelPairing();
+  vi.setSystemTime(now);
+  void setup.scan(scan);
+  await setup.guess(typed, other);
+  await settle();
+  expect(setup.answers).toEqual([]);
+});
+
+describe('what a relay says about a device that is being forgotten', () => {
+  it('is dropped once the connection has ended', async () => {
+    const setup = await start();
+    await pair(setup);
+    const deleting = new Gate();
+    setup.hold.deleting = deleting.pass;
+    const ended = setup.link.unpair(setup.phone).catch(() => undefined);
+    await setup.link.createPairingCode();
+    setup.join();
+    const used = setup.used.length;
+    setup.hangUp();
+    deleting.open();
+    await ended;
+    await settle();
+    expect(setup.used).toHaveLength(used);
+  });
+
+  it('can’t pile up without end', async () => {
+    const setup = await start();
+    await pair(setup);
+    const deleting = new Gate();
+    setup.hold.deleting = deleting.pass;
+    const ended = expect(setup.link.unpair(setup.phone)).resolves.toBeUndefined();
+    for (let count = 0; count < 200; count++) setup.unpairedByPhone();
+    expect(setup.isClosed()).toBe(false);
+    setup.unpairedByPhone();
+    expect(setup.isClosed()).toBe(true);
+    deleting.open();
+    await ended;
+  });
 });
 
 describe('a device that is being forgotten', () => {
