@@ -59,6 +59,23 @@ It is the first service in tippi cloud, and anyone can host it.
 - **The app stores the secrets.** The client asks for an identity and a `PeerStore`, and the app puts
   both in secure storage. Whoever holds them can act as the device.
 
+## Installing the client
+
+The client isn't on npm. An app installs it from this repo with pnpm, at a tag. The lockfile records
+the exact commit, and pnpm builds it there. The app also has to say where `@tippi/relay-protocol` comes
+from, because inside this repo the client takes it from the workspace:
+
+```yaml
+# pnpm-workspace.yaml, with the same tag as the app's dependency on @tippi/relay-client
+overrides:
+  '@tippi/relay-protocol': github:tippi-hq/tippi-cloud#<tag>&path:/packages/protocol
+onlyBuiltDependencies:
+  - '@tippi/relay-client'
+  - '@tippi/relay-protocol'
+```
+
+Use a tag, not a commit: this repo's commit IDs are SHA-256, which pnpm 10 doesn't accept there.
+
 ## What the app has to handle
 
 - **Reconnecting.** When the connection drops, `onClosed` fires and the app connects again. A pairing
