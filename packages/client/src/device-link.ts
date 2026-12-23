@@ -10,11 +10,23 @@ import {
 } from './pairing-code.js';
 import { PeerLink } from './peer-link.js';
 import { RelayConnection, type RelayEvent } from './relay-connection.js';
-import { formatTypedCode, inviteIdForName, newTypedCode, parseTypedCode } from './typed-code.js';
+import {
+  formatTypedCode,
+  inviteIdForName,
+  newTypedCode,
+  parseTypedCode,
+  type TypedCode,
+} from './typed-code.js';
 import { TypedPairing } from './typed-pairing.js';
 
 /** Names are short, so two devices can pick the same one. This many times in a row is no accident. */
 const MAX_NAME_TRIES = 5;
+
+/**
+ * Typed codes that led to a device. They are used up, so a relay that finds one again is lying to get
+ * another guess. Kept outside the connection, because the relay can end that whenever it likes.
+ */
+const triedCodes = new Set<string>();
 
 /** Where the app keeps the secret it shares with each paired device. Use secure storage. */
 export interface PeerStore {
@@ -32,6 +44,11 @@ export interface DeviceLinkOptions {
    * twice if the sender never heard back, so the app should be able to recognise repeats.
    */
   onMessage(peer: string, message: Uint8Array<ArrayBuffer>): Promise<void>;
+  /**
+   * Someone has used the code on screen, so take it down. If `onPaired` doesn't follow, it may have been
+   * a guess: tell the user, and make a new code only when they ask for one.
+   */
+  onCodeUsed?(): void;
   onPaired?(peer: string): void;
   onUnpaired?(peer: string): void;
   onClosed?(): void;
@@ -96,12 +113,12 @@ export class DeviceLink {
     for (let tries = 1; ; tries++) {
       const code = newTypedCode();
       const invite = await inviteIdForName(code.name);
-      this.#typed.show(invite, code);
       try {
         await this.#connection().request({ type: 'publish', invite });
+        // Not before the relay agrees, or it could guess at codes that nobody will ever see.
+        this.#typed.show(invite, code);
         return formatTypedCode(code);
       } catch (error) {
-        this.#typed.hide(invite);
         const taken = error instanceof LinkError && error.code === 'invite_taken';
         if (!taken || tries === MAX_NAME_TRIES) throw error;
       }
@@ -114,9 +131,7 @@ export class DeviceLink {
    */
   async pair(text: string): Promise<string> {
     const typed = parseTypedCode(text);
-    const host = typed
-      ? await this.#connection().find(await inviteIdForName(typed.name))
-      : await this.#joinScanned(text);
+    const host = typed ? await this.#findTyped(typed) : await this.#joinScanned(text);
     try {
       if (typed) this.#allowPairing(host, await this.#typed.agree(host, typed));
       await this.#link(host).connect(Purpose.pairing);
@@ -127,6 +142,14 @@ export class DeviceLink {
       });
       throw error;
     }
+    return host;
+  }
+
+  async #findTyped(code: TypedCode): Promise<string> {
+    const attempt = `${this.options.identity.deviceId} ${formatTypedCode(code)}`;
+    if (triedCodes.has(attempt)) throw new LinkError('invite_invalid');
+    const host = await this.#connection().find(await inviteIdForName(code.name));
+    triedCodes.add(attempt);
     return host;
   }
 
@@ -169,7 +192,7 @@ export class DeviceLink {
         const opened = this.#invites.get(event.invite);
         this.#invites.delete(event.invite);
         if (opened) this.#pairing.set(event.peer, opened);
-        else this.#typed.joined(event.peer, event.invite);
+        if (opened || this.#typed.joined(event.peer, event.invite)) this.options.onCodeUsed?.();
         return;
       }
       case 'message': {

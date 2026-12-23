@@ -6,8 +6,17 @@
   "name": "K7QM",
   "secret": "4X10",
   "inviteId": "D3hSzfnc69E4FwHdnTBi7phqF6A5z5F2Ptdyf0kffo0",
-  "sameCode": ["K7QM4X10", "k7qm-4x10", " K7QM 4XIO ", "k7qm-4xlo"],
-  "notCodes": ["", "K7QM-4X1", "K7QM-4X100", "K7QM-4X1U", "K7QM_4X10", "K7QM-4X1é"],
+  "sameCode": ["K7QM4X10", "k7qm-4x10", " K7QM 4XIO ", "k7qm-4xlo", "K7QM–4X10", "K7QM 4X10"],
+  "notCodes": [
+    "",
+    "K7QM-4X1",
+    "K7QM-4X100",
+    "K7QM-4X1U",
+    "K7QM_4X10",
+    "K7QM-4X1é",
+    "K7QM-4ß1",
+    "K7QM-4Xı0"
+  ],
   "exchange": {
     "sessionId": "6w5rzXX9u5l4G-fEmmI5jg",
     "typingScalar": "UJxunnIDuNxUxNsnrROya-Jz3r_wKxDvWQORxqz-3gg",

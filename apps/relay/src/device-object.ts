@@ -8,6 +8,7 @@ import {
 } from '@tippi/relay-protocol';
 import { type CodeObject, directoryOf } from './code-object.js';
 import {
+  type Claim,
   type Connection,
   type ConnectionState,
   DeviceRelay,
@@ -64,8 +65,8 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
     await this.#relay.receive(this.#connection(socket), message);
   }
 
-  claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode> {
-    return this.#relay.claimInvite(invite, guest);
+  claimInvite(claim: Claim): Promise<'ok' | RelayErrorCode> {
+    return this.#relay.claimInvite(claim);
   }
 
   deliver(from: string, payload: string): Promise<'ok' | RelayErrorCode> {
@@ -92,7 +93,7 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       }
     };
     return {
-      claimInvite: (invite, guest) => call((stub) => stub.claimInvite(invite, guest), 'offline'),
+      claimInvite: (claim) => call((stub) => stub.claimInvite(claim), 'offline'),
       deliver: (from, payload) => call((stub) => stub.deliver(from, payload), 'offline'),
       forget: (peer) => call((stub) => stub.forget(peer), undefined),
     };

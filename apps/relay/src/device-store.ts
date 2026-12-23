@@ -72,18 +72,18 @@ export class DeviceStore {
     this.sql(`DELETE FROM peers WHERE device = ? AND id = ?`, this.device, id);
   }
 
-  openInvite(id: string, now: number): 'ok' | 'too_many_invites' {
+  openInvite(id: string, now: number): 'ok' | 'too_many_invites' | 'invite_taken' {
     this.#makeTables();
     this.#dropExpired(now);
     const open = this.sql(`SELECT id FROM invites WHERE device = ?`, this.device);
     if (open.length >= MAX_OPEN_INVITES) return 'too_many_invites';
-    this.sql(
-      `INSERT OR IGNORE INTO invites (device, id, expires_at) VALUES (?, ?, ?)`,
+    const added = this.sql(
+      `INSERT OR IGNORE INTO invites (device, id, expires_at) VALUES (?, ?, ?) RETURNING id`,
       this.device,
       id,
       now + INVITE_TTL_MS,
     );
-    return 'ok';
+    return added.length > 0 ? 'ok' : 'invite_taken';
   }
 
   /** Uses up a pairing code. Returns false if it is unknown, expired or already used. */

@@ -62,7 +62,10 @@ It is the first service in tippi cloud, and anyone can host it.
 ## What the app has to handle
 
 - **Reconnecting.** When the connection drops, `onClosed` fires and the app connects again. A pairing
-  code on screen stops working then, so show a new one.
+  code on screen stops working then. Show a new QR code, but a new typed code only when a person asks:
+  a relay that drops connections could otherwise guess at one after another.
+- **Used codes.** When `onCodeUsed` fires, take the code off the screen, and ask before showing another
+  typed one.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.

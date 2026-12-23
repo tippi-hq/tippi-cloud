@@ -111,8 +111,24 @@ export function makeTypedCodeVectors() {
     name,
     secret,
     inviteId: text(hkdf(utf8(name), 'code name')),
-    sameCode: ['K7QM4X10', 'k7qm-4x10', ' K7QM 4XIO ', 'k7qm-4xlo'],
-    notCodes: ['', 'K7QM-4X1', 'K7QM-4X100', 'K7QM-4X1U', 'K7QM_4X10', 'K7QM-4X1é'],
+    sameCode: [
+      'K7QM4X10',
+      'k7qm-4x10',
+      ' K7QM 4XIO ',
+      'k7qm-4xlo',
+      'K7QM\u20134X10',
+      'K7QM\u00a04X10',
+    ],
+    notCodes: [
+      '',
+      'K7QM-4X1',
+      'K7QM-4X100',
+      'K7QM-4X1U',
+      'K7QM_4X10',
+      'K7QM-4X1é',
+      'K7QM-4ß1',
+      'K7QM-4X\u01310',
+    ],
     exchange: exchange(typing, showing, name, secret),
   };
 }

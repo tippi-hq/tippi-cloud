@@ -20,6 +20,7 @@ import {
   toBase64Url,
 } from '@tippi/relay-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CodeObject } from '../src/code-object.js';
 import type { Env } from '../src/device-object.js';
 import worker from '../src/worker.js';
 
@@ -317,8 +318,12 @@ describe('published codes', () => {
     const { host, guest, invite } = await published();
     expect(await guest.ask({ type: 'publish', invite })).toBe('invite_taken');
     // Refused for real: it isn't left open on the second device either.
+    const stored = await runInDurableObject(
+      testEnv.DEVICES.getByName(guest.id),
+      (_object, { storage }) => storage.sql.exec(`SELECT id FROM invites`).toArray(),
+    );
+    expect(stored).toEqual([]);
     const third = await TestDevice.signedIn();
-    expect(await third.ask({ type: 'join', host: guest.id, invite })).toBe('invite_invalid');
     third.send({ type: 'find', id: 9, invite });
     expect(await third.next()).toEqual({ type: 'found', id: 9, host: host.id });
   });
@@ -344,8 +349,31 @@ describe('published codes', () => {
       expect(await guest.ask({ type: 'find', invite: randomId() })).toBe('invite_invalid');
     }
     await evictDurableObject(testEnv.DEVICES.getByName(guest.id));
-    guest.send({ type: 'find', id: 99, invite });
-    expect(await guest.closed).toBe(CloseCode.rateLimited);
+    expect(await guest.ask({ type: 'find', invite })).toBe('too_many_finds');
+    expect(await guest.ask({ type: 'invite', invite: randomId() })).toBe('ok');
+  });
+
+  it("can't be used with join, which has no such limit", async () => {
+    const { host, guest, invite } = await published();
+    expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
+    guest.send({ type: 'find', id: 9, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 9, host: host.id });
+  });
+
+  it('keep working when the same device publishes one twice', async () => {
+    const { host, guest, invite } = await published();
+    expect(await host.ask({ type: 'publish', invite })).toBe('invite_taken');
+    expect(await guest.ask({ type: 'find', invite })).toBe('found');
+  });
+
+  it('get an answer even when Cloudflare fails', async () => {
+    const failing = vi.spyOn(CodeObject.prototype, 'publish').mockRejectedValue(new Error('gone'));
+    const host = await TestDevice.signedIn();
+    for (let count = 0; count < 6; count++) {
+      expect(await host.ask({ type: 'publish', invite: randomId() })).toBe('invite_taken');
+    }
+    failing.mockRestore();
+    expect(await host.ask({ type: 'publish', invite: randomId() })).toBe('ok');
   });
 
   it('leave nothing behind', async () => {

@@ -36,15 +36,12 @@ export class TypedPairing {
     this.#open.set(invite, { code, expiresAt: Date.now() + INVITE_TTL_MS });
   }
 
-  hide(invite: string): void {
-    this.#open.delete(invite);
-  }
-
-  /** The relay says this peer has used a code. */
-  joined(peer: string, invite: string): void {
+  /** The relay says this peer has used a code. Returns whether this device was showing it. */
+  joined(peer: string, invite: string): boolean {
     const opened = this.#open.get(invite);
     this.#open.delete(invite);
     if (opened) this.#trying.set(peer, opened);
+    return !!opened;
   }
 
   /** Agrees a secret with the device showing the code this person typed. */
@@ -69,19 +66,17 @@ export class TypedPairing {
 
   /** Handles a message if it is about a typed code. Returns false if it isn't. */
   receive(peer: string, bytes: Uint8Array<ArrayBuffer>): boolean {
+    if (bytes[1] !== Kind.codeStart && bytes[1] !== Kind.codeAnswer) return false;
     const envelope = decodeEnvelope(bytes);
     if (envelope?.kind === Kind.codeStart) {
       this.#answer(peer, envelope.sessionId, envelope.body).catch(() => {
         // The peer or the relay is gone. The code is used up, so the peer needs a new one anyway.
       });
-      return true;
-    }
-    if (envelope?.kind === Kind.codeAnswer) {
+    } else if (envelope?.kind === Kind.codeAnswer) {
       const started = this.#started.get(peer);
       if (started?.sessionId === toBase64Url(envelope.sessionId)) started.resolve(envelope.body);
-      return true;
     }
-    return false;
+    return true;
   }
 
   forget(peer: string): void {

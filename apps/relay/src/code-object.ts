@@ -3,7 +3,7 @@ import { INVITE_TTL_MS } from '@tippi/relay-protocol';
 import { type Directory, publishCode, takeCode } from './code-directory.js';
 import type { Sql } from './device-store.js';
 
-/** One published code on Cloudflare, named by its ID. It deletes itself once it can't be used. */
+/** One published code on Cloudflare, named by its ID. It deletes itself after five minutes. */
 export class CodeObject extends DurableObject {
   readonly #sql: Sql = (query, ...params) => this.ctx.storage.sql.exec(query, ...params).toArray();
 
@@ -25,7 +25,17 @@ export class CodeObject extends DurableObject {
 /** Finds each code's own object. */
 export function directoryOf(codes: DurableObjectNamespace<CodeObject>): Directory {
   return {
-    publish: (invite, device) => codes.getByName(invite).publish(invite, device),
-    take: (invite) => codes.getByName(invite).take(invite),
+    // A call can fail, for example during a deploy. The device then makes another code, and whoever
+    // typed one is told it doesn't work.
+    publish: (invite, device) =>
+      codes
+        .getByName(invite)
+        .publish(invite, device)
+        .catch(() => false),
+    take: (invite) =>
+      codes
+        .getByName(invite)
+        .take(invite)
+        .catch(() => undefined),
   };
 }

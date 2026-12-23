@@ -68,7 +68,7 @@ them went with that connection.
 | --- | --- |
 | `invite` | Open a pairing code |
 | `join` | Use a pairing code. Both devices may now talk for five minutes |
-| `publish` | Open a pairing code that can be found without knowing whose it is |
+| `publish` | Open a pairing code that only `find` can use |
 | `find` | Use a published code. The answer is `found`, with the ID of the device showing it |
 | `confirm` | The encrypted pairing worked, so keep this device on my list |
 | `unpair` | Remove the pairing on both sides |
@@ -79,8 +79,8 @@ them went with that connection.
 | `offline` | The other device isn't connected |
 | `not_paired` | One of the two lists doesn't have the other device |
 | `invite_invalid` | The code is unknown, expired or used |
-| `invite_taken` | Another device has published this code. Make a new one |
-| `too_many_invites`, `too_many_peers` | Over the limit |
+| `invite_taken` | This code is already open. Make a new one |
+| `too_many_invites`, `too_many_peers`, `too_many_finds` | Over the limit |
 
 **Events.** `joined`, `message` and `unpaired` arrive without being asked for.
 
@@ -92,7 +92,7 @@ them went with that connection.
 | --- | --- |
 | Encrypted payload | 64 KB |
 | Pairing code | works once, for 5 minutes, 5 open at a time |
-| Codes looked up with `find` | 5 per connection. One more closes it |
+| Codes looked up with `find` | 5 per connection |
 | Paired devices | 100 per device |
 | Messages per connection | 50 a second, bursts of 200. Devices pace themselves at 40, bursts of 100 |
 | New connections from one address | about 120 a minute, on Cloudflare in each location. IPv6 counts by /64 |
@@ -215,7 +215,7 @@ For when a phone can't scan. A typed code has 8 characters, such as `K7QM-4XTP`,
 code: once, for five minutes, and only while the device showing it stays connected.
 
 - **Characters** are the digits and the capital letters without I, L, O and U. When reading one, case,
-  spaces and dashes don't matter, O counts as 0, and I and L count as 1.
+  spaces and dashes of any kind don't matter, O counts as 0, and I and L count as 1.
 - **The first four are the name.** The relay finds the device by it. **The last four are the secret,**
   which never leaves either device.
 - It doesn't hold a relay's address, so it only works on the relay the phone already uses.
@@ -250,15 +250,24 @@ The **secret** and the **check** are HKDF-SHA-256 of CPace's `ISK`, labelled `"t
 and `"tippi v2 code check\0"`. HKDF's salt is empty here and for the name. A share that isn't a valid
 point, or that leads to the neutral element, ends the exchange.
 
-**One try.** The device showing the code answers one code start for it, and none after that. If pairing
-then fails, someone may have guessed, so it shows a new code and never the same one.
+**One try.** Each device allows one exchange for each code:
+
+- The device showing it accepts no exchange before `publish` is answered. It takes the code off the
+  screen at `joined`, and answers one code start. If pairing then fails, someone may have guessed. It says
+  so, and makes the next code only when a person asks. The same goes for a lost connection. If it made
+  new codes by itself, a dishonest relay could guess again and again.
+- The device where it was typed never uses the same code again once `find` has found a device, even
+  after connecting again.
 
 **What this gives up.** A QR code can't be guessed. With a typed code, each try has a chance of one in
 2^20, about a million, to pair with a device it shouldn't:
 
-- A stranger has to guess the name first, and each wrong secret uses up a code that a person made.
+- A stranger has to guess the name first, and each wrong secret uses up a code that a person made. From
+  many addresses at once, a stranger could use up most open codes this way, so that typed codes stop
+  working for a while. QR codes are not affected.
 - A dishonest relay knows the name, so it can try each code once with each of the two devices. Each
   failed try is a pairing that fails in front of the user.
 
 CPace alone doesn't stand up to a quantum computer. The handshake after it does, so a recording can't be
-opened later. Only an attacker who has one *during* the pairing could work out the code.
+opened later: the code could be worked out from it, but is useless by then. Only an attacker with a
+quantum computer *during* the pairing could use it.

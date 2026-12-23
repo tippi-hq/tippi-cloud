@@ -127,6 +127,30 @@ describe('an exchange', () => {
   });
 });
 
+it('an answer from another exchange is ignored', async () => {
+  const code = { name: vectors.name, secret: vectors.secret };
+  const [typing, showing] = [vectors.typingDeviceId, vectors.showingDeviceId];
+  const sent = Promise.withResolvers<Uint8Array<ArrayBuffer>>();
+  const pairing = new TypedPairing({
+    deviceId: typing,
+    transmit: async (_peer, bytes) => sent.resolve(new Uint8Array(bytes)),
+    onSecret: () => undefined,
+  });
+  const agreed = pairing.agree(showing, code);
+  const start = decodeEnvelope(await sent.promise);
+  if (!start) throw new Error('No code start was sent');
+  const { sessionId } = start;
+  const answered = await answerCode({ code, typing, showing, sessionId }, start.body);
+  if (!answered) throw new Error('There was no answer');
+  const answer = { kind: Kind.codeAnswer, sessionId, body: answered.answer };
+  pairing.receive(
+    showing,
+    encodeEnvelope({ ...answer, sessionId: new Uint8Array(16), body: new Uint8Array(64) }),
+  );
+  pairing.receive(showing, encodeEnvelope(answer));
+  expect(await agreed).toEqual(answered.secret);
+});
+
 describe('the device showing a code', () => {
   const code = { name: vectors.name, secret: vectors.secret };
   const typing = vectors.typingDeviceId;

@@ -41,6 +41,7 @@ export const RelayErrorCode = z.enum([
   'invite_invalid',
   'invite_taken',
   'too_many_invites',
+  'too_many_finds',
   'too_many_peers',
 ]);
 export type RelayErrorCode = z.infer<typeof RelayErrorCode>;

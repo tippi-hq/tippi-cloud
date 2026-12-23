@@ -29,8 +29,9 @@ export function formatTypedCode({ name, secret }: TypedCode): string {
 /** Reads what someone typed. Returns undefined if it can't be a code. */
 export function parseTypedCode(text: string): TypedCode | undefined {
   const characters = text
-    .replace(/[\s-]/g, '')
-    .toUpperCase()
+    .replace(/[\s\p{Dash_Punctuation}]/gu, '')
+    // Only these, because upper-casing other letters differs between languages: ß becomes SS.
+    .replace(/[a-z]/g, (letter) => letter.toUpperCase())
     .replaceAll('O', '0')
     .replace(/[IL]/g, '1');
   const valid = [...characters].every((character) => CHARACTERS.includes(character));

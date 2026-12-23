@@ -30,9 +30,17 @@ export interface Connection {
   close(code: number, reason: string): void;
 }
 
+/** Someone using a pairing code. */
+export interface Claim {
+  readonly invite: string;
+  readonly guest: string;
+  /** Whether they found the device by the code, or already knew it. */
+  readonly found: boolean;
+}
+
 /** Another device, as its own relay object. These are the only calls devices make to each other. */
 export interface RemoteDevice {
-  claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode>;
+  claimInvite(claim: Claim): Promise<'ok' | RelayErrorCode>;
   deliver(from: string, payload: string): Promise<'ok' | RelayErrorCode>;
   forget(peer: string): Promise<void>;
 }
@@ -75,7 +83,7 @@ export class DeviceRelay implements RemoteDevice {
     if (frame.type === 'find') {
       const { state } = connection;
       if (state.finds >= MAX_FINDS) {
-        return connection.close(CloseCode.rateLimited, 'Too many codes');
+        return send(connection, { type: 'error', id: frame.id, code: 'too_many_finds' });
       }
       // Kept with the connection, so letting the relay sleep doesn't bring more tries.
       connection.state = { ...state, finds: state.finds + 1 };
@@ -86,9 +94,11 @@ export class DeviceRelay implements RemoteDevice {
     else send(connection, { type: 'error', id: frame.id, code: result });
   }
 
-  async claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode> {
+  async claimInvite({ invite, guest, found }: Claim): Promise<'ok' | RelayErrorCode> {
     // The code is checked first, so a stranger can't use a made-up one to see who is online.
-    if (!this.store.takeInvite(invite, Date.now())) return 'invite_invalid';
+    if (!this.store.takeInvite(found ? published(invite) : invite, Date.now())) {
+      return 'invite_invalid';
+    }
     const live = this.#live();
     if (!live) return 'offline';
     const added = this.store.addPendingPeer(guest, Date.now());
@@ -117,17 +127,18 @@ export class DeviceRelay implements RemoteDevice {
       case 'invite':
         return this.store.openInvite(frame.invite, now);
       case 'join':
-        return this.#join(self, frame.host, frame.invite);
+        return this.#join(frame.host, { invite: frame.invite, guest: self, found: false });
       case 'publish': {
-        const opened = this.store.openInvite(frame.invite, now);
+        const invite = published(frame.invite);
+        const opened = this.store.openInvite(invite, now);
         if (opened !== 'ok' || (await this.directory.publish(frame.invite, self))) return opened;
-        this.store.takeInvite(frame.invite, now);
+        this.store.takeInvite(invite, now);
         return 'invite_taken';
       }
       case 'find': {
         const host = await this.directory.take(frame.invite);
         if (!host) return 'invite_invalid';
-        const joined = await this.#join(self, host, frame.invite);
+        const joined = await this.#join(host, { invite: frame.invite, guest: self, found: true });
         return joined === 'ok' ? { host } : joined;
       }
       case 'confirm':
@@ -143,10 +154,10 @@ export class DeviceRelay implements RemoteDevice {
     }
   }
 
-  async #join(self: string, host: string, invite: string): Promise<'ok' | RelayErrorCode> {
-    if (host === self) return 'invite_invalid';
+  async #join(host: string, claim: Claim): Promise<'ok' | RelayErrorCode> {
+    if (host === claim.guest) return 'invite_invalid';
     if (!this.store.hasRoomFor(host, Date.now())) return 'too_many_peers';
-    const claimed = await this.device(host).claimInvite(invite, self);
+    const claimed = await this.device(host).claimInvite(claim);
     return claimed === 'ok' ? this.store.addPendingPeer(host, Date.now()) : claimed;
   }
 
@@ -207,6 +218,12 @@ async function isSignedBy(
     return false;
   }
 }
+
+/**
+ * How a device stores a published code. `join` can't name one like this, so the only way to use it is
+ * `find`, which has a limit.
+ */
+const published = (invite: string) => `published ${invite}`;
 
 function send(connection: Connection, frame: RelayFrame): void {
   connection.send(JSON.stringify(frame));
