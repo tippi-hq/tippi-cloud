@@ -159,6 +159,16 @@ A device that gets a record for a session it doesn't know, for example after a r
 `reset`. The sender then agrees new keys. A reset isn't authenticated: a forged one costs a handshake
 and nothing else.
 
+## Test vectors
+
+[`packages/client/test-vectors/v1.json`](../packages/client/test-vectors/v1.json) holds a fixed example
+of everything above and below, with every key and one-time value it used. Bytes are base64url. Every
+implementation has to reproduce it exactly, and refuse everything in it that says why it is refused.
+
+`records` continue the handshake with purpose 2. Take the accepted ones in order, then try each refused
+one. `pnpm --filter @tippi/relay-client make-vectors` writes the file again, from code that shares
+nothing with the client.
+
 ## Pairing
 
 1. The device showing the code makes a 32-byte secret. It opens an `invite` whose ID is

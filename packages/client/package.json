@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "check-relay": "node test/check-relay.ts"
+    "check-relay": "node test/check-relay.ts",
+    "make-vectors": "node test/make-vectors.ts"
   },
   "dependencies": {
     "@tippi/relay-protocol": "workspace:*"
