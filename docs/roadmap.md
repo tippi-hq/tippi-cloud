@@ -4,7 +4,7 @@ Steps are built in order. Each one is usable and tested before the next starts.
 
 | Step | What | State |
 | --- | --- | --- |
-| 1 | Pairing and encrypted messages through the relay | Built, not deployed |
+| 1 | Pairing and encrypted messages through the relay | Built. Live at `relay.tippi.dev` for testing |
 | 2 | Docker image for self-hosting, running the same relay code on Node | Built. No published image yet |
 | 3 | Direct links between devices with WebRTC, using the relay to set them up | Next |
 | 4 | File uploads for when there is no direct link | |
