@@ -88,6 +88,17 @@ describe.each([
       expect([mac.received, phone.received]).toEqual([['hello mac'], ['hello phone']]);
     });
 
+    it('pair with a typed code, then exchange messages', async () => {
+      const mac = await Device.start();
+      const phone = await Device.start();
+      const code = await mac.link.createTypedCode();
+      expect(await phone.link.pair(code.toLowerCase().replace('-', ' '))).toBe(mac.id);
+      expect([mac.paired, phone.paired]).toEqual([[phone.id], [mac.id]]);
+      await phone.link.send(mac.id, text('hello mac'));
+      await mac.link.send(phone.id, text('hello phone'));
+      expect([mac.received, phone.received]).toEqual([['hello mac'], ['hello phone']]);
+    });
+
     it('stay paired after both restart', async () => {
       const { mac, phone } = await pairedDevices();
       mac.link.close();
@@ -180,6 +191,19 @@ describe.each([
         await expect(phone.link.pair(code)).rejects.toMatchObject({ code: 'pairing_code_invalid' });
       },
     );
+
+    it('that is typed wrong fails at once, and is used up', async () => {
+      const mac = await Device.start();
+      const phone = await Device.start();
+      const code = await mac.link.createTypedCode();
+      const wrong = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+      await expect(phone.link.pair(wrong)).rejects.toMatchObject({ code: 'pairing_code_wrong' });
+      await vi.waitFor(() => expect(mac.unpaired).toEqual([phone.id]));
+      await expect(phone.link.pair(code)).rejects.toMatchObject({ code: 'invite_invalid' });
+      expect([mac.secrets.size, phone.secrets.size]).toEqual([0, 0]);
+      expect([mac.paired, phone.paired]).toEqual([[], []]);
+      expect(await phone.link.pair(await mac.link.createTypedCode())).toBe(mac.id);
+    });
 
     it('is refused when it is for another relay', async () => {
       const [mac, phone] = await Promise.all([Device.start(), Device.start()]);

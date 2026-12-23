@@ -1,0 +1,83 @@
+{
+  "version": 2,
+  "typingDeviceId": "KPe4S1E6-HWK062FEJHtqQPYhUqXuOQ5Qtq-4LwClOw",
+  "showingDeviceId": "Dayluf_JxKUOu04nLHJ05JeNW-EKLOjRC5Enfxb2RAc",
+  "code": "K7QM-4X10",
+  "name": "K7QM",
+  "secret": "4X10",
+  "inviteId": "D3hSzfnc69E4FwHdnTBi7phqF6A5z5F2Ptdyf0kffo0",
+  "sameCode": [
+    "K7QM4X10",
+    "k7qm-4x10",
+    " K7QM 4XIO ",
+    "k7qm-4xlo"
+  ],
+  "notCodes": [
+    "",
+    "K7QM-4X1",
+    "K7QM-4X100",
+    "K7QM-4X1U",
+    "K7QM_4X10",
+    "K7QM-4X1é"
+  ],
+  "exchange": {
+    "sessionId": "6w5rzXX9u5l4G-fEmmI5jg",
+    "typingScalar": "UJxunnIDuNxUxNsnrROya-Jz3r_wKxDvWQORxqz-3gg",
+    "showingScalar": "m1SiTrDy2H4MN4v8arqmDrxN1cptcKW9iT4VTgxXmgE",
+    "generator": "rGIVglD5iKoibnE2KUvn8B3ci9CsqpQdaUffv2qokzU",
+    "sharedPoint": "OLYca9L89wEyk6hN0NBnG85spmkdNYI2AFLHTpSwq0E",
+    "key": "TfDnOdHwiC7iAqG3SlPONQoo1I4B60d5fUPBHq5zwTraBsR_o8rVOe1rlZWsceyLtCcxbPICXcsIfr7-QuGZkw",
+    "check": "ywcRKbnqrARg6jVaeUoVUYl2vXPO82tzjuudob9EiWQ",
+    "sharedSecret": "C768x44U2nuwPaHu1u4zc1hyGEWHds-Rs9zJqJ-SDZY",
+    "start": "AgfrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagY",
+    "answer": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA",
+    "refusedStarts": [
+      {
+        "why": "its share is not a point",
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmOKzxrjE84AOeu9oZAJbTteb1ZkRfkJ8Qb1H2T1lS0pRw"
+      },
+      {
+        "why": "its share is the neutral element",
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      {
+        "why": "it is cut short",
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmOumUzrtsj9VL6zQ7FOwmeOJ_FSlCQ7FxG2Pmu_-NqBg"
+      },
+      {
+        "why": "it is too long",
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagYA"
+      }
+    ],
+    "refusedAnswers": [
+      {
+        "why": "the other device has another code",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOnl-lRjyo90PEdVQOKcAbXNA9jG81OBNOqOlniFKxJi8VDVR2l2jSSxax6O__uDHCtP0IPJGH37lk7ltqSMLwSg"
+      },
+      {
+        "why": "the check was changed",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZQ"
+      },
+      {
+        "why": "the share was changed",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagbLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+      },
+      {
+        "why": "its share is not a point",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOKzxrjE84AOeu9oZAJbTteb1ZkRfkJ8Qb1H2T1lS0pRzLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+      },
+      {
+        "why": "its share is the neutral element",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+      },
+      {
+        "why": "it is cut short",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxUHESm56qwEYOo1WnlKFVGJdr1zzvNrc47rnaG_RIlk"
+      },
+      {
+        "why": "it is too long",
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZAA"
+      }
+    ]
+  }
+}

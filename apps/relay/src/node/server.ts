@@ -9,6 +9,7 @@ import {
   SUBPROTOCOL,
 } from '@tippi/relay-protocol';
 import { type WebSocket, WebSocketServer } from 'ws';
+import { type Directory, publishCode, takeCode } from '../code-directory.js';
 import { type Connection, type ConnectionState, DeviceRelay } from '../device-relay.js';
 import { DeviceStore, deleteExpired } from '../device-store.js';
 import { offeredDeviceId } from '../offered-device.js';
@@ -40,12 +41,17 @@ export async function startServer(config: Config): Promise<() => Promise<void>> 
   const unsent = { total: 0 };
   let messages = 0;
 
+  const directory: Directory = {
+    publish: async (invite, device) => publishCode(sql, invite, device, Date.now()),
+    take: async (invite) => takeCode(sql, invite, Date.now()),
+  };
   // Holds no state of its own, so it is made when needed instead of kept for every device.
   const relayFor = (deviceId: string): DeviceRelay =>
     new DeviceRelay(
       new DeviceStore(deviceId, sql),
       () => [...(connections.get(deviceId) ?? [])].filter(isOpen),
       relayFor,
+      directory,
     );
 
   const accept = (socket: WebSocket, deviceId: string) => {

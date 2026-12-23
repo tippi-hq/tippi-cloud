@@ -9,6 +9,7 @@ export type LinkErrorCode =
   | 'too_large'
   | 'sign_in_failed'
   | 'pairing_code_invalid'
+  | 'pairing_code_wrong'
   | 'different_relay';
 
 export class LinkError extends Error {

@@ -6,6 +6,7 @@ import {
   type RelayErrorCode,
   SUBPROTOCOL,
 } from '@tippi/relay-protocol';
+import { type CodeObject, directoryOf } from './code-object.js';
 import {
   type Connection,
   type ConnectionState,
@@ -17,6 +18,7 @@ import { offeredDeviceId } from './offered-device.js';
 
 export interface Env {
   DEVICES: DurableObjectNamespace<DeviceObject>;
+  CODES: DurableObjectNamespace<CodeObject>;
   CONNECTIONS_PER_ADDRESS: RateLimit;
 }
 
@@ -37,6 +39,7 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       store,
       () => this.#openSockets().map((socket) => this.#connection(socket)),
       (id) => this.#remote(id),
+      directoryOf(env.CODES),
     );
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }

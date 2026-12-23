@@ -4,6 +4,7 @@
  */
 import { hkdfSync } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
+import { makeTypedCodeVectors, typedCodeVectorsFile } from './typed-code-vectors.ts';
 import { handshake } from './vector-handshake.ts';
 import {
   type Device,
@@ -178,4 +179,9 @@ export function makeVectors() {
 
 export const vectorsFile = new URL('../test-vectors/v1.json', import.meta.url);
 
-if (import.meta.main) writeFileSync(vectorsFile, `${JSON.stringify(makeVectors(), null, 2)}\n`);
+if (import.meta.main) {
+  const write = (file: URL, vectors: object) =>
+    writeFileSync(file, `${JSON.stringify(vectors, null, 2)}\n`);
+  write(vectorsFile, makeVectors());
+  write(typedCodeVectorsFile, makeTypedCodeVectors());
+}

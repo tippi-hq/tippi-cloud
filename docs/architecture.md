@@ -23,19 +23,22 @@ It is the first service in tippi cloud, and anyone can host it.
 ## The relay
 
 - **It stores two things:** which devices this one is paired with, and its open pairing codes. A
-  pairing code is stored by an ID that can't be turned back into the code. Messages are never stored.
+  pairing code is stored by an ID that can't be turned back into the code. For a code that people type,
+  the ID gives away its first half, and never its secret half. Messages are never stored.
 - **Both lists must agree.** Device A's side checks that B is on A's list, and B's side checks that
   A is on B's, before anything is delivered.
-- **The behaviour is in `device-relay.ts` and `device-store.ts`,** which know nothing about where they
-  run. Both versions below use them, and the same end-to-end tests run against both.
+- **The behaviour is in `device-relay.ts`, `device-store.ts` and `code-directory.ts`,** which know
+  nothing about where they run. Both versions below use them, and the same end-to-end tests run against both.
 
 ### On Cloudflare
 
 - **One Durable Object per device**, named by the device's ID. It holds the device's connection and
   its own small SQLite database, so there is no central table of users.
+- **One Durable Object per typed code**, named by the code's ID, says which device is showing it. It
+  deletes itself after five minutes.
 - **Idle devices cost nothing.** Connections use WebSocket hibernation: the object sleeps and the
   connection stays open. That includes one that never signs in, so no timer may run while it waits.
-- `device-object.ts` connects the shared code to Cloudflare, and `worker.ts` routes to it.
+- `device-object.ts` and `code-object.ts` connect the shared code to Cloudflare, and `worker.ts` routes to it.
 
 ### In Docker
 
@@ -73,5 +76,6 @@ It is the first service in tippi cloud, and anyone can host it.
 | End-to-end encryption on direct links too | WebRTC's own encryption can't be relied on to be post-quantum yet |
 | Nothing stored for offline devices | The sender keeps the message. The relay has nothing to lose or hand over |
 | Device IDs stay out of URLs | Proxies and access logs record URLs |
+| A typed code has half its characters for the name | The relay has to find the device without learning enough to pair |
 | No TURN server | The relay itself carries what a direct link can't |
 | Hono on Cloudflare, plain Node in Docker | The Node version has two routes, so a framework would only add code |

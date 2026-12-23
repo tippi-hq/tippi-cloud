@@ -1,11 +1,20 @@
 import { concatBytes, MAX_PAYLOAD_BYTES } from '@tippi/relay-protocol';
 
-/** The version of the handshake and message layout. Any change to either needs a new number. */
-export const ENCRYPTION_VERSION = 1;
-
-export const Kind = { hello: 1, reply: 2, finish: 3, welcome: 4, record: 5, reset: 6 } as const;
+export const Kind = {
+  hello: 1,
+  reply: 2,
+  finish: 3,
+  welcome: 4,
+  record: 5,
+  reset: 6,
+  codeStart: 7,
+  codeAnswer: 8,
+} as const;
 export type Kind = (typeof Kind)[keyof typeof Kind];
 const KINDS: ReadonlySet<number> = new Set(Object.values(Kind));
+
+/** The protocol version that brought each kind. Changing how one works needs a new version. */
+const versionOf = (kind: number) => (kind >= Kind.codeStart ? 2 : 1);
 
 const SESSION_ID_BYTES = 16;
 export const HEADER_BYTES = 2 + SESSION_ID_BYTES;
@@ -22,7 +31,7 @@ export function newSessionId(): Uint8Array<ArrayBuffer> {
 }
 
 export function encodeHeader(kind: Kind, sessionId: Uint8Array): Uint8Array<ArrayBuffer> {
-  return concatBytes(Uint8Array.of(ENCRYPTION_VERSION, kind), sessionId);
+  return concatBytes(Uint8Array.of(versionOf(kind), kind), sessionId);
 }
 
 export function encodeEnvelope({ kind, sessionId, body }: Envelope): Uint8Array<ArrayBuffer> {
@@ -33,7 +42,7 @@ export function encodeEnvelope({ kind, sessionId, body }: Envelope): Uint8Array<
 export function decodeEnvelope(bytes: Uint8Array<ArrayBuffer>): Envelope | undefined {
   if (bytes.length < HEADER_BYTES || bytes.length > MAX_PAYLOAD_BYTES) return undefined;
   const kind = bytes[1] ?? 0;
-  if (bytes[0] !== ENCRYPTION_VERSION || !KINDS.has(kind)) return undefined;
+  if (!KINDS.has(kind) || bytes[0] !== versionOf(kind)) return undefined;
   return {
     kind: kind as Kind,
     sessionId: bytes.slice(2, HEADER_BYTES),

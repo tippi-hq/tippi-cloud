@@ -19,6 +19,7 @@ export function createTables(sql: Sql): void {
 export function deleteExpired(sql: Sql, now: number): void {
   sql(`DELETE FROM peers WHERE expires_at <= ?`, now);
   sql(`DELETE FROM invites WHERE expires_at <= ?`, now);
+  sql(`DELETE FROM published WHERE expires_at <= ?`, now);
 }
 
 /**

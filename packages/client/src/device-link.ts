@@ -10,6 +10,11 @@ import {
 } from './pairing-code.js';
 import { PeerLink } from './peer-link.js';
 import { RelayConnection, type RelayEvent } from './relay-connection.js';
+import { formatTypedCode, inviteIdForName, newTypedCode, parseTypedCode } from './typed-code.js';
+import { TypedPairing } from './typed-pairing.js';
+
+/** Names are short, so two devices can pick the same one. This many times in a row is no accident. */
+const MAX_NAME_TRIES = 5;
 
 /** Where the app keeps the secret it shares with each paired device. Use secure storage. */
 export interface PeerStore {
@@ -45,8 +50,15 @@ export class DeviceLink {
   readonly #invites = new Map<string, OpenSecret>();
   /** Devices that are pairing right now. */
   readonly #pairing = new Map<string, OpenSecret>();
+  readonly #typed: TypedPairing;
 
-  private constructor(private readonly options: DeviceLinkOptions) {}
+  private constructor(private readonly options: DeviceLinkOptions) {
+    this.#typed = new TypedPairing({
+      deviceId: options.identity.deviceId,
+      transmit: (peer, bytes) => this.#transmit(peer, bytes),
+      onSecret: (peer, secret) => this.#allowPairing(peer, secret),
+    });
+  }
 
   /** Connects to the relay and signs in. */
   static async connect(options: DeviceLinkOptions): Promise<DeviceLink> {
@@ -77,20 +89,36 @@ export class DeviceLink {
   }
 
   /**
-   * Pairs with the device showing this code. Returns that device's ID. If pairing starts and then
-   * fails, neither device stays paired, even if they were before.
+   * Makes a code short enough to type, for when the other device can't scan. It lasts as long as a QR
+   * code does, and whoever uses it gets one try.
+   */
+  async createTypedCode(): Promise<string> {
+    for (let tries = 1; ; tries++) {
+      const code = newTypedCode();
+      const invite = await inviteIdForName(code.name);
+      this.#typed.show(invite, code);
+      try {
+        await this.#connection().request({ type: 'publish', invite });
+        return formatTypedCode(code);
+      } catch (error) {
+        this.#typed.hide(invite);
+        const taken = error instanceof LinkError && error.code === 'invite_taken';
+        if (!taken || tries === MAX_NAME_TRIES) throw error;
+      }
+    }
+  }
+
+  /**
+   * Pairs with the device showing this code, scanned or typed. Returns that device's ID. If pairing
+   * starts and then fails, neither device stays paired, even if they were before.
    */
   async pair(text: string): Promise<string> {
-    const code = parsePairingCode(text);
-    if (!code) throw new LinkError('pairing_code_invalid');
-    if (new URL(code.relayUrl).host !== new URL(this.options.relayUrl).host) {
-      throw new LinkError('different_relay');
-    }
-    const { host, secret } = code;
-    const invite = await inviteIdFor(secret);
-    await this.#connection().request({ type: 'join', host, invite });
-    this.#pairing.set(host, { secret, expiresAt: Date.now() + INVITE_TTL_MS });
+    const typed = parseTypedCode(text);
+    const host = typed
+      ? await this.#connection().find(await inviteIdForName(typed.name))
+      : await this.#joinScanned(text);
     try {
+      if (typed) this.#allowPairing(host, await this.#typed.agree(host, typed));
       await this.#link(host).connect(Purpose.pairing);
     } catch (error) {
       // The other device may think it worked. Ending it on both sides never leaves half a pairing.
@@ -100,6 +128,23 @@ export class DeviceLink {
       throw error;
     }
     return host;
+  }
+
+  async #joinScanned(text: string): Promise<string> {
+    const code = parsePairingCode(text);
+    if (!code) throw new LinkError('pairing_code_invalid');
+    if (new URL(code.relayUrl).host !== new URL(this.options.relayUrl).host) {
+      throw new LinkError('different_relay');
+    }
+    const { host, secret } = code;
+    const invite = await inviteIdFor(secret);
+    await this.#connection().request({ type: 'join', host, invite });
+    this.#allowPairing(host, secret);
+    return host;
+  }
+
+  #allowPairing(peer: string, secret: Uint8Array<ArrayBuffer>): void {
+    this.#pairing.set(peer, { secret, expiresAt: Date.now() + INVITE_TTL_MS });
   }
 
   /** Sends an encrypted message. Resolves once the other device has handled it. */
@@ -124,16 +169,20 @@ export class DeviceLink {
         const opened = this.#invites.get(event.invite);
         this.#invites.delete(event.invite);
         if (opened) this.#pairing.set(event.peer, opened);
+        else this.#typed.joined(event.peer, event.invite);
         return;
       }
-      case 'message':
+      case 'message': {
+        const bytes = fromBase64Url(event.payload);
+        if (this.#typed.receive(event.from, bytes)) return;
         // An honest relay only passes on messages from paired devices, and there is a limit to those.
         if (!this.#links.has(event.from) && this.#links.size >= 2 * MAX_PEERS) {
           this.close();
           return;
         }
-        this.#link(event.from).receive(fromBase64Url(event.payload));
+        this.#link(event.from).receive(bytes);
         return;
+      }
       case 'unpaired':
         this.#forget(event.peer).then(
           () => this.options.onUnpaired?.(event.peer),
@@ -150,14 +199,17 @@ export class DeviceLink {
     const link: PeerLink = new PeerLink({
       identity: this.options.identity,
       peer,
-      transmit: (bytes) =>
-        this.#connection().request({ type: 'send', to: peer, payload: toBase64Url(bytes) }),
+      transmit: (bytes) => this.#transmit(peer, bytes),
       sharedSecret: (purpose) => this.#sharedSecret(peer, purpose),
       onPairing: (secret) => this.#finishPairing(peer, link, secret),
       onMessage: (message) => this.options.onMessage(peer, message),
     });
     this.#links.set(peer, link);
     return link;
+  }
+
+  #transmit(peer: string, bytes: Uint8Array): Promise<void> {
+    return this.#connection().request({ type: 'send', to: peer, payload: toBase64Url(bytes) });
   }
 
   async #sharedSecret(peer: string, purpose: Purpose) {
@@ -183,6 +235,7 @@ export class DeviceLink {
     const link = this.#links.get(peer);
     this.#links.delete(peer);
     this.#pairing.delete(peer);
+    this.#typed.forget(peer);
     await link?.dispose(new LinkError('not_paired'));
     await this.options.peers.delete(peer);
   }
@@ -190,6 +243,7 @@ export class DeviceLink {
   #onClosed(): void {
     for (const link of this.#links.values()) void link.dispose(new LinkError('closed'));
     this.#links.clear();
+    this.#typed.close();
     this.options.onClosed?.();
   }
 

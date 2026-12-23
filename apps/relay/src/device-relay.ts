@@ -5,6 +5,7 @@ import {
   CloseCode,
   deviceIdFor,
   fromBase64Url,
+  MAX_FINDS,
   MAX_FRAME_CHARS,
   parseFrame,
   type RateLimiter,
@@ -12,12 +13,13 @@ import {
   type RelayFrame,
   toBase64Url,
 } from '@tippi/relay-protocol';
+import type { Directory } from './code-directory.js';
 import type { DeviceStore } from './device-store.js';
 
 /** What the relay keeps with a connection. It has to survive hibernation. */
 export type ConnectionState = { deviceId: string; host: string } & (
   | { status: 'challenged'; nonce: string; since: number }
-  | { status: 'ready' }
+  | { status: 'ready'; finds: number }
 );
 
 /** One WebSocket from the device. */
@@ -46,6 +48,7 @@ export class DeviceRelay implements RemoteDevice {
     private readonly store: DeviceStore,
     private readonly connections: () => Connection[],
     private readonly device: (id: string) => RemoteDevice,
+    private readonly directory: Directory,
   ) {}
 
   /** Greets a new connection. It can do nothing until it proves it is the device it says it is. */
@@ -69,13 +72,18 @@ export class DeviceRelay implements RemoteDevice {
     if (connection.state.status !== 'ready') {
       return connection.close(CloseCode.authFailed, 'Not signed in');
     }
+    if (frame.type === 'find') {
+      const { state } = connection;
+      if (state.finds >= MAX_FINDS) {
+        return connection.close(CloseCode.rateLimited, 'Too many codes');
+      }
+      // Kept with the connection, so letting the relay sleep doesn't bring more tries.
+      connection.state = { ...state, finds: state.finds + 1 };
+    }
     const result = await this.#handle(connection.state.deviceId, frame);
-    send(
-      connection,
-      result === 'ok'
-        ? { type: 'ok', id: frame.id }
-        : { type: 'error', id: frame.id, code: result },
-    );
+    if (typeof result === 'object') send(connection, { type: 'found', id: frame.id, ...result });
+    else if (result === 'ok') send(connection, { type: 'ok', id: frame.id });
+    else send(connection, { type: 'error', id: frame.id, code: result });
   }
 
   async claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode> {
@@ -103,16 +111,24 @@ export class DeviceRelay implements RemoteDevice {
     if (live) send(live, { type: 'unpaired', peer });
   }
 
-  async #handle(self: string, frame: Request): Promise<'ok' | RelayErrorCode> {
+  async #handle(self: string, frame: Request): Promise<'ok' | { host: string } | RelayErrorCode> {
     const now = Date.now();
     switch (frame.type) {
       case 'invite':
         return this.store.openInvite(frame.invite, now);
-      case 'join': {
-        if (frame.host === self) return 'invite_invalid';
-        if (!this.store.hasRoomFor(frame.host, now)) return 'too_many_peers';
-        const claimed = await this.device(frame.host).claimInvite(frame.invite, self);
-        return claimed === 'ok' ? this.store.addPendingPeer(frame.host, Date.now()) : claimed;
+      case 'join':
+        return this.#join(self, frame.host, frame.invite);
+      case 'publish': {
+        const opened = this.store.openInvite(frame.invite, now);
+        if (opened !== 'ok' || (await this.directory.publish(frame.invite, self))) return opened;
+        this.store.takeInvite(frame.invite, now);
+        return 'invite_taken';
+      }
+      case 'find': {
+        const host = await this.directory.take(frame.invite);
+        if (!host) return 'invite_invalid';
+        const joined = await this.#join(self, host, frame.invite);
+        return joined === 'ok' ? { host } : joined;
       }
       case 'confirm':
         return this.store.confirmPeer(frame.peer, now) ? 'ok' : 'not_paired';
@@ -125,6 +141,13 @@ export class DeviceRelay implements RemoteDevice {
         if (!this.store.hasPeer(frame.to, now)) return 'not_paired';
         return this.device(frame.to).deliver(self, frame.payload);
     }
+  }
+
+  async #join(self: string, host: string, invite: string): Promise<'ok' | RelayErrorCode> {
+    if (host === self) return 'invite_invalid';
+    if (!this.store.hasRoomFor(host, Date.now())) return 'too_many_peers';
+    const claimed = await this.device(host).claimInvite(invite, self);
+    return claimed === 'ok' ? this.store.addPendingPeer(host, Date.now()) : claimed;
   }
 
   async #authenticate(
@@ -144,7 +167,7 @@ export class DeviceRelay implements RemoteDevice {
     }
     // The secrets behind this device's codes went with its last connection, so they can't work now.
     this.store.closeInvites();
-    connection.state = { status: 'ready', deviceId: state.deviceId, host: state.host };
+    connection.state = { status: 'ready', deviceId: state.deviceId, host: state.host, finds: 0 };
     send(connection, { type: 'ready' });
   }
 

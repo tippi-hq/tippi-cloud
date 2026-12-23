@@ -3,6 +3,7 @@ import { addressBlock } from './address-block.js';
 import type { Env } from './device-object.js';
 import { offeredDeviceId } from './offered-device.js';
 
+export { CodeObject } from './code-object.js';
 export { DeviceObject } from './device-object.js';
 
 const app = new Hono<{ Bindings: Env }>();

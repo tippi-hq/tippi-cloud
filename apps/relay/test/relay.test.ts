@@ -1,4 +1,9 @@
-import { createExecutionContext, evictDurableObject, runInDurableObject } from 'cloudflare:test';
+import {
+  createExecutionContext,
+  evictDurableObject,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import {
   AUTH_TIMEOUT_MS,
@@ -7,6 +12,7 @@ import {
   CloseCode,
   deviceIdFor,
   INVITE_TTL_MS,
+  MAX_FINDS,
   MAX_PAYLOAD_BYTES,
   RATE_LIMIT,
   RelayFrame,
@@ -284,6 +290,86 @@ describe('pairing', () => {
     expect(await host.next()).toEqual({ type: 'unpaired', peer: guest.id });
     expect(await host.ask({ type: 'send', to: guest.id, payload })).toBe('not_paired');
     expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+  });
+});
+
+describe('published codes', () => {
+  async function published() {
+    const host = await TestDevice.signedIn();
+    const guest = await TestDevice.signedIn();
+    const invite = randomId();
+    expect(await host.ask({ type: 'publish', invite })).toBe('ok');
+    return { host, guest, invite };
+  }
+
+  it('lead to the device that published them, once', async () => {
+    const { host, guest, invite } = await published();
+    guest.send({ type: 'find', id: 1, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 1, host: host.id });
+    expect(await host.next()).toEqual({ type: 'joined', peer: guest.id, invite });
+    expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('ok');
+    const second = await TestDevice.signedIn();
+    expect(await second.ask({ type: 'find', invite })).toBe('invite_invalid');
+    expect(await second.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
+  });
+
+  it('belong to one device at a time', async () => {
+    const { host, guest, invite } = await published();
+    expect(await guest.ask({ type: 'publish', invite })).toBe('invite_taken');
+    // Refused for real: it isn't left open on the second device either.
+    const third = await TestDevice.signedIn();
+    expect(await third.ask({ type: 'join', host: guest.id, invite })).toBe('invite_invalid');
+    third.send({ type: 'find', id: 9, invite });
+    expect(await third.next()).toEqual({ type: 'found', id: 9, host: host.id });
+  });
+
+  it('expire, and can then be used by another device', async () => {
+    const { guest, invite } = await published();
+    vi.useFakeTimers({ now: Date.now() + INVITE_TTL_MS, toFake: ['Date'] });
+    const third = await TestDevice.signedIn();
+    expect(await third.ask({ type: 'publish', invite })).toBe('ok');
+    guest.send({ type: 'find', id: 1, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 1, host: third.id });
+  });
+
+  it('stop working when the device showing them reconnects', async () => {
+    const { host, guest, invite } = await published();
+    await host.reconnect();
+    expect(await guest.ask({ type: 'find', invite })).toBe('invite_invalid');
+  });
+
+  it("can't be tried without end, even by letting the relay sleep", async () => {
+    const { guest, invite } = await published();
+    for (let count = 0; count < MAX_FINDS; count++) {
+      expect(await guest.ask({ type: 'find', invite: randomId() })).toBe('invite_invalid');
+    }
+    await evictDurableObject(testEnv.DEVICES.getByName(guest.id));
+    guest.send({ type: 'find', id: 99, invite });
+    expect(await guest.closed).toBe(CloseCode.rateLimited);
+  });
+
+  it('leave nothing behind', async () => {
+    const { invite } = await published();
+    const code = testEnv.CODES.getByName(invite);
+    const tables = () =>
+      runInDurableObject(code, (_object, { storage }) =>
+        storage.sql.exec(`SELECT name FROM sqlite_master WHERE name = 'published'`).toArray(),
+      );
+    expect(await tables()).toHaveLength(1);
+    expect(await runDurableObjectAlarm(code)).toBe(true);
+    expect(await tables()).toEqual([]);
+  });
+
+  it('store nothing when a made-up one is tried', async () => {
+    const guest = await TestDevice.signedIn();
+    const invite = randomId();
+    await guest.ask({ type: 'find', invite });
+    const tables = await runInDurableObject(
+      testEnv.CODES.getByName(invite),
+      (_object, { storage }) =>
+        storage.sql.exec(`SELECT name FROM sqlite_master WHERE name = 'published'`).toArray(),
+    );
+    expect(tables).toEqual([]);
   });
 });
 

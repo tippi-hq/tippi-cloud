@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { createDirectory } from '../code-directory.js';
 import { createTables, type Sql } from '../device-store.js';
 
 /** Opens the relay's database file, making it if needed. */
@@ -14,5 +15,6 @@ export function openDatabase(file: string): { sql: Sql; close(): void } {
     return statement.all(...params);
   };
   createTables(sql);
+  createDirectory(sql);
   return { sql, close: () => database.close() };
 }
