@@ -277,11 +277,9 @@ export class DeviceLink {
         return;
       }
       case 'unpaired':
-        this.#forget(event.peer).then(
-          () => this.options.onUnpaired?.(event.peer),
+        this.#forget(event.peer, () => this.options.onUnpaired?.(event.peer)).catch(() => {
           // The relay has already dropped the pairing, so the leftover secret opens nothing.
-          () => this.options.onUnpaired?.(event.peer),
-        );
+        });
         return;
     }
   }
@@ -294,7 +292,7 @@ export class DeviceLink {
       peer,
       transmit: (bytes) => this.#transmit(peer, bytes),
       sharedSecret: (purpose) => this.#sharedSecret(peer, purpose),
-      onPairing: (secret) => this.#finishPairing(peer, link, secret),
+      onPairing: (secret, startedWith) => this.#finishPairing(peer, link, secret, startedWith),
       onMessage: (message) => this.options.onMessage(peer, message),
     });
     this.#links.set(peer, link);
@@ -323,10 +321,12 @@ export class DeviceLink {
     peer: string,
     link: PeerLink,
     secret: Uint8Array<ArrayBuffer>,
+    startedWith: Uint8Array<ArrayBuffer>,
   ): Promise<void> {
     const pairing = this.#openPairing(peer);
-    // Cancelled or expired while the handshake was under way.
-    if (!pairing) throw new LinkError('not_paired');
+    // Its code was cancelled or expired while the handshake was under way. The relay may say that the
+    // peer has used another one since, but that proves nothing about this handshake.
+    if (pairing?.secret !== startedWith) throw new LinkError('not_paired');
     const saved = Promise.withResolvers<void>();
     this.#saving.set(peer, saved.promise);
     try {
@@ -346,8 +346,11 @@ export class DeviceLink {
     this.options.onPaired?.(peer);
   }
 
-  /** Ends everything with this peer. Once it resolves, nothing is left that could bring it back. */
-  #forget(peer: string): Promise<void> {
+  /**
+   * Ends everything with this peer. Once it resolves, nothing is left that could bring it back.
+   * `onDone` runs before anything the relay said meanwhile is acted on.
+   */
+  #forget(peer: string, onDone?: () => void): Promise<void> {
     this.#pairing.delete(peer);
     this.#typed.forget(peer);
     const running = this.#forgetting.get(peer);
@@ -364,8 +367,14 @@ export class DeviceLink {
     this.#forgetting.set(peer, { done, held });
     const carryOn = () => {
       this.#forgetting.delete(peer);
-      // After the connection has ended, none of it matters any more.
-      for (const event of held) if (!this.#closed) this.#onEvent(event);
+      // Each by itself, so that an error in the app's own code doesn't stop the rest.
+      if (onDone) queueMicrotask(onDone);
+      for (const event of held) {
+        queueMicrotask(() => {
+          // After the connection has ended, none of it matters any more.
+          if (!this.#closed) this.#onEvent(event);
+        });
+      }
     };
     done.then(carryOn, carryOn);
     return done;

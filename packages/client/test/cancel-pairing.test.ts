@@ -44,12 +44,16 @@ async function start() {
   const received: string[] = [];
   const paired: string[] = [];
   const used: string[] = [];
+  /** What the app was told, in order. */
+  const told: string[] = [];
   let closed = false;
   /** Every secret the computer ever saved. */
   const saved: Bytes[] = [];
   const hold = {
     saving: async () => {},
     deleting: async () => {},
+    /** Runs in the app when a code is used. */
+    used: () => {},
     /** Runs before the relay agrees to a new code. */
     code: async () => {},
   };
@@ -89,8 +93,16 @@ async function start() {
       },
     },
     onMessage: async (_peer, message) => void received.push(new TextDecoder().decode(message)),
-    onPaired: (peer) => paired.push(peer),
-    onCodeUsed: (peer) => used.push(peer),
+    onPaired: (peer) => {
+      told.push('paired');
+      paired.push(peer);
+    },
+    onUnpaired: () => told.push('unpaired'),
+    onCodeUsed: (peer) => {
+      told.push('used');
+      used.push(peer);
+      hold.used();
+    },
     onClosed: () => {
       closed = true;
     },
@@ -99,13 +111,14 @@ async function start() {
   await link.unpair(phone.deviceId);
 
   let pairingSecret: Bytes | undefined;
+  let isHeld: ((bytes: Uint8Array) => boolean) | undefined;
   const send = (bytes: Uint8Array, from = phone.deviceId) =>
     tell({ type: 'message', from, payload: toBase64Url(bytes) });
   const newPhoneLink = () =>
     new PeerLink({
       identity: phone,
       peer: mac.deviceId,
-      transmit: async (bytes) => send(bytes),
+      transmit: async (bytes) => void (isHeld?.(bytes) || send(bytes)),
       sharedSecret: async (purpose) => (purpose === Purpose.pairing ? pairingSecret : saved.at(-1)),
       onPairing: async () => {},
       onMessage: async () => {},
@@ -118,6 +131,7 @@ async function start() {
     received,
     paired,
     used,
+    told,
     isClosed: () => closed,
     hold,
     frames,
@@ -126,6 +140,16 @@ async function start() {
     hangUp: () => hangUp(),
     unpairedByPhone: (peer = phone.deviceId) => tell({ type: 'unpaired', peer }),
     join: (invite = lastInvite, peer = phone.deviceId) => tell({ type: 'joined', peer, invite }),
+    /** Holds back the phone's messages of this kind. Call the result to send them. */
+    holdBack(kind: number): () => void {
+      const back: Uint8Array[] = [];
+      isHeld = (bytes) =>
+        decodeEnvelope(new Uint8Array(bytes))?.kind === kind && !!back.push(bytes);
+      return () => {
+        isHeld = undefined;
+        for (const bytes of back) send(bytes);
+      };
+    },
     /** Scans a code the relay says this phone used, and starts pairing. */
     scan(code: string): Promise<string> {
       pairingSecret = parsePairingCode(code)?.secret;
@@ -314,6 +338,31 @@ describe('what a relay says about a device that is being forgotten', () => {
     expect(setup.used).toHaveLength(used);
   });
 
+  it('is passed on in the order it came, also when the app fails at one', async () => {
+    const setup = await start();
+    await pair(setup);
+    const code = await setup.link.createPairingCode();
+    const deleting = new Gate();
+    setup.hold.deleting = deleting.pass;
+    setup.told.length = 0;
+    setup.unpairedByPhone();
+    setup.join();
+    const pairing = setup.scan(code);
+    await settle();
+    const failure = new Error('a mistake in the app');
+    setup.hold.used = () => {
+      throw failure;
+    };
+    const surfaced = new Promise((resolve) => process.once('uncaughtException', resolve));
+    const others = process.listeners('uncaughtException').slice(0, -1);
+    for (const each of others) process.off('uncaughtException', each);
+    deleting.open();
+    expect(await surfaced).toBe(failure);
+    for (const each of others) process.on('uncaughtException', each);
+    expect(await pairing).toBe('paired');
+    expect(setup.told).toEqual(['unpaired', 'used', 'paired']);
+  });
+
   it('can’t pile up without end', async () => {
     const setup = await start();
     await pair(setup);
@@ -468,6 +517,30 @@ it('a handshake that outlasts its code doesn’t pair', async () => {
   await settle();
   expect([setup.secrets.size, setup.paired]).toEqual([0, []]);
 });
+
+it.each([
+  ['', async () => {}],
+  [' and was cancelled', (link: DeviceLink) => link.cancelPairing()],
+])(
+  'an expired code%s doesn’t pair when the relay says the next one was used',
+  async (_and, end) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const setup = await start();
+    const code = await setup.link.createPairingCode();
+    setup.join();
+    const finish = setup.holdBack(Kind.finish);
+    void setup.scan(code);
+    await vi.waitFor(() => expect(setup.answers).toEqual([Kind.reply]), { interval: 0 });
+    vi.setSystemTime(Date.now() + INVITE_TTL_MS);
+    await end(setup.link);
+    await setup.link.createPairingCode();
+    setup.join();
+    finish();
+    await settle();
+    expect([setup.secrets.size, setup.paired]).toEqual([0, []]);
+    expect(setup.answers).toEqual([Kind.reply]);
+  },
+);
 
 it('a code used while an earlier one is saved can still be cancelled', async () => {
   const setup = await start();
