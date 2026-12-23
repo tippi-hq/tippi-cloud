@@ -89,9 +89,12 @@ onlyBuiltDependencies:
 - **Used codes.** When `onCodeUsed` fires, take the code off the screen, and ask before showing another
   typed one.
 - **Codes taken off the screen.** Call `withdrawCodes` when the user closes them, and when `onCodeUsed`
-  fires with a second code still showing. Otherwise that one works until it expires.
-- **Giving up on a pairing.** Call `cancelPairing` when the user cancels, or after waiting long enough
-  for a used code to lead to `onPaired`. Until then its device can still get in, whatever the screen says.
+  fires with a second code still showing. Otherwise that one works until it expires. A code still being
+  made fails with `code_withdrawn`.
+- **Giving up on a pairing.** On the device showing the code, call `cancelPairing` when the user cancels,
+  or after waiting long enough for a used code to lead to `onPaired`. Until it resolves, that device can
+  still get in, whatever the screen says. It fails if the relay can't be told, but the pairing has then
+  still ended on this device. A device that was pairing again loses its old pairing too.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.

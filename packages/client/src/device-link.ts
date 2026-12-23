@@ -67,6 +67,11 @@ export class DeviceLink {
   readonly #invites = new Map<string, OpenSecret>();
   /** Devices that are pairing right now. */
   readonly #pairing = new Map<string, OpenSecret>();
+  /** Pairings being saved, which goes on if the connection ends. */
+  readonly #saving = new Map<string, Promise<void>>();
+  /** Devices being forgotten. Nothing they send counts until that is done. */
+  readonly #forgetting = new Map<string, Promise<void>>();
+  #withdrawals = 0;
   readonly #typed: TypedPairing;
 
   private constructor(private readonly options: DeviceLinkOptions) {
@@ -92,11 +97,14 @@ export class DeviceLink {
    * connection lasts.
    */
   async createPairingCode(): Promise<string> {
+    const checkWanted = this.#untilWithdrawn();
     const secret = newPairingSecret();
     const invite = await inviteIdFor(secret);
+    checkWanted();
     this.#invites.set(invite, { secret, expiresAt: Date.now() + INVITE_TTL_MS });
     try {
       await this.#connection().request({ type: 'invite', invite });
+      checkWanted();
     } catch (error) {
       this.#invites.delete(invite);
       throw error;
@@ -110,11 +118,14 @@ export class DeviceLink {
    * code does, and whoever uses it gets one try.
    */
   async createTypedCode(): Promise<string> {
+    const checkWanted = this.#untilWithdrawn();
     for (let tries = 1; ; tries++) {
       const code = newTypedCode();
       const invite = await inviteIdForName(code.name);
       try {
+        checkWanted();
         await this.#connection().request({ type: 'publish', invite });
+        checkWanted();
         // Not before the relay agrees, or it could guess at codes that nobody will ever see.
         this.#typed.show(invite, code);
         return formatTypedCode(code);
@@ -126,22 +137,31 @@ export class DeviceLink {
   }
 
   /**
-   * Ends the codes nobody has used yet, for when one is taken off the screen. The relay still counts
-   * them as open until they expire, but using one leads nowhere.
+   * Ends the codes nobody has used yet, for when one is taken off the screen. One that is still being
+   * made fails with `code_withdrawn`. The relay still counts them as open until they expire, but using
+   * one leads nowhere.
    */
   withdrawCodes(): void {
+    this.#withdrawals++;
     this.#invites.clear();
     this.#typed.withdraw();
   }
 
   /**
-   * Ends every code, and every pairing they started that hasn't finished. Call it when the user cancels
-   * or the app gives up waiting: a used code would otherwise let its device in until it expires.
+   * Ends every code this device made, and every pairing they started that hasn't finished. Call it when
+   * the user cancels or the app gives up waiting: a used code would otherwise let its device in until it
+   * expires. A device that was pairing again loses its old pairing too, as when pairing fails.
+   *
+   * If the relay can't be told, this fails, but only after the pairings have ended on this device.
    */
   async cancelPairing(): Promise<void> {
     this.withdrawCodes();
-    const peers = new Set([...this.#pairing.keys(), ...this.#typed.pairing()]);
-    await Promise.all([...peers].map((peer) => this.unpair(peer)));
+    const open = [...this.#pairing.keys()].filter((peer) => this.#openPairing(peer));
+    const peers = new Set([...open, ...this.#saving.keys(), ...this.#typed.pairing()]);
+    for (const peer of peers) void this.#forget(peer);
+    // Also those that were already being forgotten.
+    await Promise.all(this.#forgetting.values());
+    await Promise.all([...peers].map((peer) => this.#tellUnpaired(peer)));
   }
 
   /**
@@ -190,7 +210,8 @@ export class DeviceLink {
   }
 
   /** Sends an encrypted message. Resolves once the other device has handled it. */
-  send(peer: string, message: Uint8Array): Promise<void> {
+  async send(peer: string, message: Uint8Array): Promise<void> {
+    if (this.#forgetting.has(peer)) throw new LinkError('not_paired');
     return this.#link(peer).send(message);
   }
 
@@ -198,19 +219,41 @@ export class DeviceLink {
   async unpair(peer: string): Promise<void> {
     // Forgotten here first, so the pairing is over even if the relay can't be reached.
     await this.#forget(peer);
-    await this.#connection().request({ type: 'unpair', peer });
+    await this.#tellUnpaired(peer);
+  }
+
+  #tellUnpaired(peer: string): Promise<void> {
+    return this.#connection().request({ type: 'unpair', peer });
   }
 
   close(): void {
     this.#relay?.close();
   }
 
+  /** Throws once the codes asked for before now have been withdrawn. */
+  #untilWithdrawn(): () => void {
+    const before = this.#withdrawals;
+    return () => {
+      if (this.#withdrawals !== before) throw new LinkError('code_withdrawn');
+    };
+  }
+
   #onEvent(event: RelayEvent): void {
+    const forgetting = this.#forgetting.get(event.type === 'message' ? event.from : event.peer);
+    if (forgetting) {
+      // It could still find the old secret. Kept in order, because the device may be pairing anew.
+      const later = () => this.#onEvent(event);
+      forgetting.then(later, later);
+      return;
+    }
     switch (event.type) {
       case 'joined': {
         const opened = this.#invites.get(event.invite);
         this.#invites.delete(event.invite);
-        if (opened) this.#pairing.set(event.peer, opened);
+        if (opened) {
+          this.#typed.endTry(event.peer);
+          this.#pairing.set(event.peer, opened);
+        }
         if (opened || this.#typed.joined(event.peer, event.invite)) {
           this.options.onCodeUsed?.(event.peer);
         }
@@ -258,8 +301,13 @@ export class DeviceLink {
 
   async #sharedSecret(peer: string, purpose: Purpose) {
     if (purpose === Purpose.session) return this.options.peers.get(peer);
+    return this.#openPairing(peer)?.secret;
+  }
+
+  /** What this peer may pair with, until it expires. */
+  #openPairing(peer: string): OpenSecret | undefined {
     const pairing = this.#pairing.get(peer);
-    return pairing && pairing.expiresAt > Date.now() ? pairing.secret : undefined;
+    return pairing && pairing.expiresAt > Date.now() ? pairing : undefined;
   }
 
   async #finishPairing(
@@ -267,26 +315,44 @@ export class DeviceLink {
     link: PeerLink,
     secret: Uint8Array<ArrayBuffer>,
   ): Promise<void> {
-    const pairing = this.#pairing.get(peer);
+    const pairing = this.#openPairing(peer);
+    // Cancelled or expired while the handshake was under way.
+    if (!pairing) throw new LinkError('not_paired');
+    const saved = Promise.withResolvers<void>();
+    this.#saving.set(peer, saved.promise);
     try {
       await this.#connection().request({ type: 'confirm', peer });
       await this.options.peers.set(peer, secret);
+      if (this.#links.get(peer) !== link) {
+        // Unpaired or disconnected in the meantime, so the other device never hears that it worked.
+        await this.options.peers.delete(peer);
+        throw new LinkError('not_paired');
+      }
     } finally {
-      // Not before, so that `cancelPairing` still finds a pairing that is being saved.
+      // The peer may have used another code since.
       if (this.#pairing.get(peer) === pairing) this.#pairing.delete(peer);
+      this.#saving.delete(peer);
+      saved.resolve();
     }
-    // Unpaired in the meantime: `#forget` is waiting for this, and deletes the secret next.
-    if (this.#links.get(peer) !== link) throw new LinkError('not_paired');
     this.options.onPaired?.(peer);
   }
 
-  async #forget(peer: string): Promise<void> {
-    const link = this.#links.get(peer);
-    this.#links.delete(peer);
+  /** Ends everything with this peer. Once it resolves, nothing is left that could bring it back. */
+  #forget(peer: string): Promise<void> {
     this.#pairing.delete(peer);
     this.#typed.forget(peer);
-    await link?.dispose(new LinkError('not_paired'));
-    await this.options.peers.delete(peer);
+    const running = this.#forgetting.get(peer);
+    if (running) return running;
+    const link = this.#links.get(peer);
+    this.#links.delete(peer);
+    const forget = async () => {
+      await link?.dispose(new LinkError('not_paired'));
+      await this.#saving.get(peer);
+      await this.options.peers.delete(peer);
+    };
+    const forgetting = forget().finally(() => this.#forgetting.delete(peer));
+    this.#forgetting.set(peer, forgetting);
+    return forgetting;
   }
 
   #onClosed(): void {

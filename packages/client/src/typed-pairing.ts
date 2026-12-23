@@ -24,8 +24,8 @@ export class TypedPairing {
   readonly #open = new Map<string, OpenCode>();
   /** Devices that found one of those codes, and have one try at its secret half. */
   readonly #trying = new Map<string, OpenCode>();
-  /** Devices whose try is being answered. */
-  readonly #answering = new Set<string>();
+  /** Devices whose try is being answered, and the code it is for. */
+  readonly #answering = new Map<string, OpenCode>();
   /** Exchanges this device started, by peer. */
   readonly #started = new Map<
     string,
@@ -45,7 +45,8 @@ export class TypedPairing {
 
   /** Peers that have used a code and haven't been answered yet. */
   pairing(): string[] {
-    return [...this.#trying.keys(), ...this.#answering];
+    const trying = [...this.#trying].filter(([, { expiresAt }]) => expiresAt > Date.now());
+    return [...trying.map(([peer]) => peer), ...this.#answering.keys()];
   }
 
   /** The relay says this peer has used a code. Returns whether this device was showing it. */
@@ -91,9 +92,14 @@ export class TypedPairing {
     return true;
   }
 
-  forget(peer: string): void {
+  /** Ends this peer's try at a code, for when it uses a scanned one instead. */
+  endTry(peer: string): void {
     this.#trying.delete(peer);
     this.#answering.delete(peer);
+  }
+
+  forget(peer: string): void {
+    this.endTry(peer);
     this.#started.get(peer)?.reject(new LinkError('not_paired'));
   }
 
@@ -116,10 +122,12 @@ export class TypedPairing {
       showing: this.options.deviceId,
       sessionId,
     };
-    this.#answering.add(peer);
+    this.#answering.set(peer, opened);
     const answered = await answerCode(context, start);
-    // Forgotten in the meantime, so it gets no answer.
-    if (!this.#answering.delete(peer) || !answered) return;
+    // Ended in the meantime, so it gets no answer.
+    if (this.#answering.get(peer) !== opened) return;
+    this.#answering.delete(peer);
+    if (!answered) return;
     this.options.onSecret(peer, answered.secret);
     const envelope = { kind: Kind.codeAnswer, sessionId, body: answered.answer };
     await this.options.transmit(peer, encodeEnvelope(envelope));
