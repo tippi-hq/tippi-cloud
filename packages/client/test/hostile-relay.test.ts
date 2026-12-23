@@ -102,6 +102,25 @@ describe('a relay that wants to guess a typed code', () => {
     expect(sends(frames)).toEqual([]);
   });
 
+  it('gets no answer when pairing is cancelled while one is being worked out', async () => {
+    let use = async () => {};
+    const frames = relayThat((frame, tell) => {
+      tell({ type: 'ok', id: frame.id });
+      if (frame.type !== 'publish') return;
+      use = async () => {
+        const guess = await guessFor(identity.deviceId);
+        tell({ type: 'joined', peer: stranger, invite: frame.invite });
+        tell(guess);
+      };
+    });
+    const { identity, link } = await connect();
+    await link.createTypedCode();
+    await use();
+    await link.cancelPairing();
+    await settle();
+    expect(sends(frames)).toEqual([]);
+  });
+
   it('gets one try when the same code is typed again, even after a new connection', async () => {
     const wrongAnswer = toBase64Url(crypto.getRandomValues(new Uint8Array(64)));
     const frames = relayThat((frame, tell) => {

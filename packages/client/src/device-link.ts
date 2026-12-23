@@ -48,7 +48,7 @@ export interface DeviceLinkOptions {
    * Someone has used the code on screen, so take it down. If `onPaired` doesn't follow, it may have been
    * a guess: tell the user, and make a new code only when they ask for one.
    */
-  onCodeUsed?(): void;
+  onCodeUsed?(peer: string): void;
   onPaired?(peer: string): void;
   onUnpaired?(peer: string): void;
   onClosed?(): void;
@@ -135,6 +135,16 @@ export class DeviceLink {
   }
 
   /**
+   * Ends every code, and every pairing they started that hasn't finished. Call it when the user cancels
+   * or the app gives up waiting: a used code would otherwise let its device in until it expires.
+   */
+  async cancelPairing(): Promise<void> {
+    this.withdrawCodes();
+    const peers = new Set([...this.#pairing.keys(), ...this.#typed.pairing()]);
+    await Promise.all([...peers].map((peer) => this.unpair(peer)));
+  }
+
+  /**
    * Pairs with the device showing this code, scanned or typed. Returns that device's ID. If pairing
    * starts and then fails, neither device stays paired, even if they were before.
    */
@@ -201,7 +211,9 @@ export class DeviceLink {
         const opened = this.#invites.get(event.invite);
         this.#invites.delete(event.invite);
         if (opened) this.#pairing.set(event.peer, opened);
-        if (opened || this.#typed.joined(event.peer, event.invite)) this.options.onCodeUsed?.();
+        if (opened || this.#typed.joined(event.peer, event.invite)) {
+          this.options.onCodeUsed?.(event.peer);
+        }
         return;
       }
       case 'message': {
@@ -255,9 +267,14 @@ export class DeviceLink {
     link: PeerLink,
     secret: Uint8Array<ArrayBuffer>,
   ): Promise<void> {
-    this.#pairing.delete(peer);
-    await this.#connection().request({ type: 'confirm', peer });
-    await this.options.peers.set(peer, secret);
+    const pairing = this.#pairing.get(peer);
+    try {
+      await this.#connection().request({ type: 'confirm', peer });
+      await this.options.peers.set(peer, secret);
+    } finally {
+      // Not before, so that `cancelPairing` still finds a pairing that is being saved.
+      if (this.#pairing.get(peer) === pairing) this.#pairing.delete(peer);
+    }
     // Unpaired in the meantime: `#forget` is waiting for this, and deletes the secret next.
     if (this.#links.get(peer) !== link) throw new LinkError('not_paired');
     this.options.onPaired?.(peer);

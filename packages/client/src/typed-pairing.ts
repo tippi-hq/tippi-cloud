@@ -24,6 +24,8 @@ export class TypedPairing {
   readonly #open = new Map<string, OpenCode>();
   /** Devices that found one of those codes, and have one try at its secret half. */
   readonly #trying = new Map<string, OpenCode>();
+  /** Devices whose try is being answered. */
+  readonly #answering = new Set<string>();
   /** Exchanges this device started, by peer. */
   readonly #started = new Map<
     string,
@@ -39,6 +41,11 @@ export class TypedPairing {
   /** Ends the codes no peer has used yet. */
   withdraw(): void {
     this.#open.clear();
+  }
+
+  /** Peers that have used a code and haven't been answered yet. */
+  pairing(): string[] {
+    return [...this.#trying.keys(), ...this.#answering];
   }
 
   /** The relay says this peer has used a code. Returns whether this device was showing it. */
@@ -86,6 +93,7 @@ export class TypedPairing {
 
   forget(peer: string): void {
     this.#trying.delete(peer);
+    this.#answering.delete(peer);
     this.#started.get(peer)?.reject(new LinkError('not_paired'));
   }
 
@@ -108,8 +116,10 @@ export class TypedPairing {
       showing: this.options.deviceId,
       sessionId,
     };
+    this.#answering.add(peer);
     const answered = await answerCode(context, start);
-    if (!answered) return;
+    // Forgotten in the meantime, so it gets no answer.
+    if (!this.#answering.delete(peer) || !answered) return;
     this.options.onSecret(peer, answered.secret);
     const envelope = { kind: Kind.codeAnswer, sessionId, body: answered.answer };
     await this.options.transmit(peer, encodeEnvelope(envelope));

@@ -90,6 +90,8 @@ onlyBuiltDependencies:
   typed one.
 - **Codes taken off the screen.** Call `withdrawCodes` when the user closes them, and when `onCodeUsed`
   fires with a second code still showing. Otherwise that one works until it expires.
+- **Giving up on a pairing.** Call `cancelPairing` when the user cancels, or after waiting long enough
+  for a used code to lead to `onPaired`. Until then its device can still get in, whatever the screen says.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.

@@ -26,6 +26,8 @@ class Device {
   link!: DeviceLink;
   /** Runs before a pairing is saved, so tests can slow it down or make it fail. */
   beforeSaving: () => Promise<void> = async () => undefined;
+  /** Runs when someone uses this device's code. */
+  codeUsed: (peer: string) => void = () => undefined;
 
   private constructor(readonly identity: Identity) {}
 
@@ -55,6 +57,7 @@ class Device {
       onMessage: async (_peer, message) => {
         this.received.push(new TextDecoder().decode(message));
       },
+      onCodeUsed: (peer) => this.codeUsed(peer),
       onPaired: (peer) => this.paired.push(peer),
       onUnpaired: (peer) => this.unpaired.push(peer),
     });
@@ -168,6 +171,60 @@ describe.each([
       await failed;
       expect([mac.secrets.size, phone.secrets.size]).toEqual([0, 0]);
       expect(mac.paired).toEqual([]);
+    });
+  });
+
+  describe.each(['createPairingCode', 'createTypedCode'] as const)('a used %s', (create) => {
+    it('says which device used it', async () => {
+      const [mac, phone] = await Promise.all([Device.start(), Device.start()]);
+      const used: string[] = [];
+      mac.codeUsed = (peer) => used.push(peer);
+      await phone.link.pair(await mac.link[create]());
+      expect(used).toEqual([phone.id]);
+    });
+
+    // From the moment the code is used until the pairing is saved, a few milliseconds later.
+    it.each([0, 1, 2, 3, 4, 6, 8, 12, 20])(
+      'lets nobody in once pairing is cancelled, %d ms later',
+      async (delay) => {
+        const [mac, stranger] = await Promise.all([Device.start(), Device.start()]);
+        mac.beforeSaving = () => new Promise((resolve) => setTimeout(resolve, 10));
+        const cancelled = new Promise<boolean>((resolve) => {
+          mac.codeUsed = () =>
+            setTimeout(async () => {
+              const tooLate = mac.paired.length > 0;
+              if (!tooLate) await mac.link.cancelPairing();
+              resolve(!tooLate);
+            }, delay);
+        });
+        const pairing = stranger.link.pair(await mac.link[create]()).then(
+          () => 'paired',
+          () => 'refused',
+        );
+        if (!(await cancelled)) return;
+        expect(await pairing).toBe('refused');
+        expect([mac.paired, mac.secrets.size, stranger.secrets.size]).toEqual([[], 0, 0]);
+        await expect(mac.link.send(stranger.id, text('hello?'))).rejects.toMatchObject({
+          code: 'not_paired',
+        });
+      },
+    );
+
+    it('can be followed by a new one after cancelling', async () => {
+      const [mac, stranger, phone] = await Promise.all([
+        Device.start(),
+        Device.start(),
+        Device.start(),
+      ]);
+      const cancelled = new Promise<void>((resolve) => {
+        mac.codeUsed = () => resolve(mac.link.cancelPairing());
+      });
+      const refused = expect(stranger.link.pair(await mac.link[create]())).rejects.toThrow();
+      await cancelled;
+      mac.codeUsed = () => undefined;
+      await phone.link.pair(await mac.link[create]());
+      await refused;
+      expect(mac.paired).toEqual([phone.id]);
     });
   });
 
