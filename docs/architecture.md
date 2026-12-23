@@ -74,7 +74,12 @@ onlyBuiltDependencies:
   - '@tippi/relay-protocol'
 ```
 
-Use a tag, not a commit: this repo's commit IDs are SHA-256, which pnpm 10 doesn't accept there.
+- **Use a tag, not a commit:** this repo's commit IDs are SHA-256, which pnpm 10 doesn't accept there.
+- **Never move a tag.** pnpm has no checksum for a package from GitHub, so it trusts GitHub to send the
+  commit in the lockfile. If the tag has moved, adding any other package can quietly change one of the
+  two. In a lockfile diff, check that both name the same commit. In CI, use `--frozen-lockfile`.
+- **It needs this repo's Node version,** 24.22 or later, and its development tools for the build. So the
+  first install fails with `--prod` or `--lockfile-only`, and `--ignore-scripts` leaves the client out.
 
 ## What the app has to handle
 
