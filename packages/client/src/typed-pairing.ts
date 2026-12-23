@@ -36,6 +36,11 @@ export class TypedPairing {
     this.#open.set(invite, { code, expiresAt: Date.now() + INVITE_TTL_MS });
   }
 
+  /** Ends the codes no peer has used yet. */
+  withdraw(): void {
+    this.#open.clear();
+  }
+
   /** The relay says this peer has used a code. Returns whether this device was showing it. */
   joined(peer: string, invite: string): boolean {
     const opened = this.#open.get(invite);

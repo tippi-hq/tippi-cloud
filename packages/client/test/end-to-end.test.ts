@@ -205,6 +205,28 @@ describe.each([
       expect(await phone.link.pair(await mac.link.createTypedCode())).toBe(mac.id);
     });
 
+    it.each(['createPairingCode', 'createTypedCode'] as const)(
+      'from %s leads nowhere once it is withdrawn, and the next one works',
+      async (create) => {
+        const [mac, phone, stranger] = await Promise.all([
+          Device.start(),
+          Device.start(),
+          Device.start(),
+        ]);
+        const withdrawn = await mac.link[create]();
+        mac.link.withdrawCodes();
+        const refused = expect(stranger.link.pair(withdrawn)).rejects.toMatchObject({
+          code: 'closed',
+        });
+        // Started later and just as long, so by its end the stranger would have been let in.
+        await phone.link.pair(await mac.link[create]());
+        await phone.link.send(mac.id, text('hello mac'));
+        expect(mac.paired).toEqual([phone.id]);
+        stranger.link.close();
+        await refused;
+      },
+    );
+
     it('is refused when it is for another relay', async () => {
       const [mac, phone] = await Promise.all([Device.start(), Device.start()]);
       const params = new URLSearchParams((await mac.link.createPairingCode()).split('?')[1]);

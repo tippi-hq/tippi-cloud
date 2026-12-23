@@ -83,6 +83,8 @@ Use a tag, not a commit: this repo's commit IDs are SHA-256, which pnpm 10 doesn
   a relay that drops connections could otherwise guess at one after another.
 - **Used codes.** When `onCodeUsed` fires, take the code off the screen, and ask before showing another
   typed one.
+- **Codes taken off the screen.** Call `withdrawCodes` when the user closes them, and when `onCodeUsed`
+  fires with a second code still showing. Otherwise that one works until it expires.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.

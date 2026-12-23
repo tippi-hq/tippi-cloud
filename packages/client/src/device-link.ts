@@ -126,6 +126,15 @@ export class DeviceLink {
   }
 
   /**
+   * Ends the codes nobody has used yet, for when one is taken off the screen. The relay still counts
+   * them as open until they expire, but using one leads nowhere.
+   */
+  withdrawCodes(): void {
+    this.#invites.clear();
+    this.#typed.withdraw();
+  }
+
+  /**
    * Pairs with the device showing this code, scanned or typed. Returns that device's ID. If pairing
    * starts and then fails, neither device stays paired, even if they were before.
    */
