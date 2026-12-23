@@ -10,6 +10,12 @@ import {
 import { startNode, startWorker, type TestRelay } from './relays.js';
 import { text } from './simulated-relay.js';
 
+/**
+ * Cloudflare's local server sometimes takes 5 seconds to accept a connection. Less than the client's own
+ * 15-second timeouts, so a device that is left waiting still fails the test.
+ */
+const TEST_TIMEOUT_MS = 10_000;
+
 let relay: TestRelay;
 const open: DeviceLink[] = [];
 
@@ -75,7 +81,7 @@ async function pairedDevices() {
 describe.each([
   ['Cloudflare', startWorker],
   ['Docker', startNode],
-] as const)('on the %s relay', (_name, start) => {
+] as const)('on the %s relay', { timeout: TEST_TIMEOUT_MS }, (_name, start) => {
   beforeAll(async () => {
     relay = await start();
   }, 60_000);
