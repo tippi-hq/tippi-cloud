@@ -59,7 +59,8 @@ Breaking any of these is a blocking review comment.
 - **Log counts only.** Never log message content, keys, secrets, pairing codes, device IDs or IP
   addresses. Keep device IDs out of URLs too, because proxies log those.
 - **Never write your own cryptography.** Use the platform's Web Crypto. `packages/client/src/kem.ts`,
-  `handshake.ts` and `session.ts` are the only places that combine primitives.
+  `handshake.ts` and `session.ts` are the only places that combine primitives. The test vectors'
+  generator does too, on purpose: it checks the client, so it can't share its code.
 - **Changing the handshake, key derivation or message layout needs a new protocol version**, an
   update to `docs/protocol.md` in the same PR, and a human reviewer. Never change version 1 in place
   once it has shipped.

@@ -5,7 +5,9 @@ import { decodeEnvelope, type Envelope, encodeEnvelope, Kind } from '../src/enve
 import { type HandshakeContext, Initiator, type Purpose, Responder } from '../src/handshake.js';
 import { type Identity, importIdentity } from '../src/identity.js';
 import { formatPairingCode, inviteIdFor, parsePairingCode } from '../src/pairing-code.js';
-import { makeVectors, vectorsFile } from './make-vectors.js';
+import { readRecord } from '../src/peer-link.js';
+import type { Session } from '../src/session.js';
+import { makeVectors, vectorsFile } from './make-vectors.ts';
 
 type Vectors = ReturnType<typeof makeVectors>;
 type Handshake = Vectors['handshakes'][number];
@@ -54,6 +56,7 @@ async function replay(vector: Handshake) {
   return {
     start: () => new Initiator(starting, keyPair, fromBase64Url(vector.sessionId)),
     answer: () => Responder.answerWith(answering, envelopeOf(vector.hello), encapsulated),
+    answering,
   };
 }
 
@@ -61,11 +64,13 @@ it('the published file is what the generator makes', () => {
   expect(vectors).toEqual(makeVectors());
 });
 
-it('device IDs and relay sign-in match', async () => {
-  for (const device of [initiator, responder]) {
-    expect(await deviceIdFor(fromBase64Url(device.publicKey))).toBe(device.deviceId);
-  }
-  const { host, nonce, signed, signature } = vectors.relaySignIn;
+it.each([initiator, responder])('the device ID $deviceId matches its key', async (device) => {
+  expect(await deviceIdFor(fromBase64Url(device.publicKey))).toBe(device.deviceId);
+});
+
+it.each(vectors.relaySignIns)('signing in to $relayUrl matches', async (vector) => {
+  const { relayUrl, host, nonce, signed, signature } = vector;
+  expect(new URL(relayUrl).host).toBe(host);
   const bytes = authBytes(host, initiator.deviceId, nonce);
   expect(toBase64Url(bytes)).toBe(signed);
   const { privateKey } = await identityOf(initiator);
@@ -105,6 +110,12 @@ describe.each(vectors.handshakes)('a handshake with purpose $purpose', (vector) 
     }
   });
 
+  it.each(vector.refusedHellos)('refuses a hello when: $why', async ({ envelope }) => {
+    const { answering } = await replay(vector);
+    expect(await Responder.answer(answering, envelopeOf(vector.hello))).toBeDefined();
+    expect(await Responder.answer(answering, envelopeOf(envelope))).toBeUndefined();
+  });
+
   it.each(vector.refusedReplies)('refuses a reply when: $why', async ({ envelope }) => {
     const { start } = await replay(vector);
     expect(await start().finish(envelopeOf(envelope))).toBeUndefined();
@@ -122,32 +133,49 @@ describe.each(vectors.handshakes)('a handshake with purpose $purpose', (vector) 
   });
 });
 
-describe('records', () => {
-  /** The answering side's session, once it has taken every record it should. */
-  async function receiveAccepted() {
-    const vector = vectors.handshakes.find(({ purpose }) => purpose === 2);
-    if (!vector) throw new Error('There is no session handshake');
-    const answering = await (await replay(vector)).answer();
-    const established = await answering.complete(envelopeOf(vector.finish));
-    if (!established) throw new Error('The handshake failed');
-    const opened: (string | undefined)[] = [];
-    for (const { envelope } of vectors.records.accepted) {
-      const plaintext = await established.session.open(Kind.record, envelopeOf(envelope).body);
-      opened.push(plaintext && toBase64Url(plaintext));
+/** Both ends of the session the records belong to. */
+async function openSession() {
+  const vector = vectors.handshakes.find(({ purpose }) => purpose === 2);
+  if (!vector) throw new Error('There is no session handshake');
+  const { start, answer } = await replay(vector);
+  const starting = start();
+  await starting.finish(envelopeOf(vector.reply));
+  const started = await starting.complete(envelopeOf(vector.welcome));
+  const answered = await (await answer()).complete(envelopeOf(vector.finish));
+  if (!started || !answered) throw new Error('The handshake failed');
+  return { initiator: started.session, responder: answered.session };
+}
+
+describe.each([
+  { from: 'initiator', to: 'responder', vector: vectors.records.fromInitiator },
+  { from: 'responder', to: 'initiator', vector: vectors.records.fromResponder },
+] as const)('records from the $from', ({ to, vector }) => {
+  const open = (session: Session, envelope: string) =>
+    session.open(Kind.record, envelopeOf(envelope).body);
+
+  async function expectAccepted(session: Session, records: typeof vector.accepted) {
+    for (const { type, messageId, content, envelope } of records) {
+      const plaintext = await open(session, envelope);
+      expect(plaintext && readRecord(plaintext)).toEqual({
+        type,
+        id: fromBase64Url(messageId),
+        content: fromBase64Url(content),
+      });
     }
-    return { session: established.session, opened };
   }
 
-  it('open to a type, a message ID and the content', async () => {
-    const expected = vectors.records.accepted.map(({ type, messageId, content }) =>
-      toBase64Url(Uint8Array.from([type, ...fromBase64Url(messageId), ...fromBase64Url(content)])),
-    );
-    expect((await receiveAccepted()).opened).toEqual(expected);
+  it.each(vector.refused)('are refused when: $why', async ({ envelope }) => {
+    const session = (await openSession())[to];
+    await expectAccepted(session, vector.accepted);
+    expect(await open(session, envelope)).toBeUndefined();
+    // What was refused must not stop the real ones.
+    await expectAccepted(session, vector.acceptedAfterRefused);
   });
 
-  it.each(vectors.records.refused)('are refused when: $why', async ({ envelope }) => {
-    const { session } = await receiveAccepted();
-    expect(await session.open(Kind.record, envelopeOf(envelope).body)).toBeUndefined();
+  it.each(vector.malformed)('are dropped when: $why', async ({ envelope }) => {
+    const plaintext = await open((await openSession())[to], envelope);
+    if (!plaintext) throw new Error('The record did not open');
+    expect(readRecord(plaintext)).toBeUndefined();
   });
 });
 
