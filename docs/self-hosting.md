@@ -1,7 +1,8 @@
 # Host your own relay
 
-One small container and a domain. Everything works as on tippi's own relay, except that push
-notifications will always go through tippi's relay, because only it holds the Apple and Google keys.
+One small container and a domain. Everything works as on tippi's own relay. Push
+notifications always go through tippi's relay, because only it holds the Apple and Google keys. Your devices
+ask it themselves, so there is nothing to set up here.
 
 **Early development:** don't rely on it for real data yet. There is no published image, so you build
 it from this repo.

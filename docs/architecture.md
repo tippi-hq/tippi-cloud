@@ -40,6 +40,18 @@ It is the first service in tippi cloud, and anyone can host it.
   connection stays open. That includes one that never signs in, so no timer may run while it waits.
 - `device-object.ts` and `code-object.ts` connect the shared code to Cloudflare, and `worker.ts` routes to it.
 
+- **One Durable Object per wake key**, in `src/push/`, holds the push token of a phone that one machine may
+  wake. Only this version has it, because only tippi's own relay has the keys for it:
+
+  | Secret, set with `wrangler secret put` | What it is |
+  | --- | --- |
+  | `APNS_KEY`, `APNS_KEY_ID` | Apple's key for push notifications, as the `.p8` file's text, and its ID |
+  | `APPLE_TEAM_ID` | The team the iPhone app is signed by |
+  | `GOOGLE_SERVICE_ACCOUNT` | JSON of a service account that may send with Firebase and read Play Integrity |
+
+  Without them the relay works, and wakes nobody. One more object keeps the token that all copies of the relay
+  sign in to Apple with, because Apple refuses one that changes too often.
+
 ### In Docker
 
 - **One Node process and one SQLite file** for all devices. Every row says which device it belongs to.
@@ -113,5 +125,6 @@ onlyBuiltDependencies:
 | Device IDs stay out of URLs | Proxies and access logs record URLs |
 | A typed code has six of its ten letters for the name | The relay has to find the device without learning enough to pair, and a stranger must not be able to try every name |
 | Typed codes have letters only | A phone's keyboard needn't switch, and without digits an O or an I can't be mistaken for one. That leaves fewer codes than digits and letters would, but still far too many to try |
+| A phone's app is proven when it registers for pushes, not when it signs in | A computer can't prove what it runs, and the relay can't tell a phone from one. A copy of the app can talk through the relay as any computer can, but nothing can wake it |
 | No TURN server | The relay itself carries what a direct link can't |
 | Hono on Cloudflare, plain Node in Docker | The Node version has two routes, so a framework would only add code |
