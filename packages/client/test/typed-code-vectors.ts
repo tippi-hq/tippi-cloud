@@ -60,7 +60,7 @@ function exchange(typing: Device, showing: Device, name: string, secret: string)
     return cpace({ password: utf8(typed), channel, sessionId, scalars });
   };
   const { generator, first, second, point, key } = run(secret);
-  const wrong = run('0000');
+  const wrong = run('AAAA');
   const check = hkdf(key, 'code check');
   const start = (share: Buffer) => envelope(7, sessionId, share);
   const answer = (share: Buffer, proof: Buffer) => envelope(8, sessionId, join(share, proof));
@@ -102,33 +102,33 @@ function exchange(typing: Device, showing: Device, name: string, secret: string)
 export function makeTypedCodeVectors() {
   const typing = device('initiator');
   const showing = device('responder');
-  const [name, secret] = ['K7QM4X', '10TP'];
+  const [name, secret] = ['KQOMXW', 'ITPB'];
   return {
     version: 2,
     typingDeviceId: text(typing.id),
     showingDeviceId: text(showing.id),
-    code: `${name}-${secret}`,
+    code: 'KQOMX-WITPB',
     name,
     secret,
     inviteId: text(hkdf(utf8(name), 'code name')),
     sameCode: [
-      'K7QM4X10TP',
-      'k7qm4x-10tp',
-      ' K7QM4 XIOTP ',
-      'k7qm-4xlo-tp',
-      'K7QM4X\u201310TP',
-      'K7QM4X\u00a010TP',
+      'KQOMXWITPB',
+      'kqomx-witpb',
+      ' KQ0MXW 1TPB ',
+      'kqom-xwi-tpb',
+      'KQOMX\u2013WITPB',
+      'KQOMX\u00a0WITPB',
     ],
     notCodes: [
       '',
-      'K7QM-4X10',
-      'K7QM4X-10T',
-      'K7QM4X-10TP0',
-      'K7QM4X-10TU',
-      'K7QM4X_10TP',
-      'K7QM4X-10Té',
-      'K7QM4X-1ß0',
-      'K7QM4X-\u01310TP',
+      'KQOMX',
+      'KQOMX-WITP',
+      'KQOMX-WITPBB',
+      'KQOMX-WITP8',
+      'KQOMX_WITPB',
+      'KQOMX-WITPé',
+      'KQOMX-WIßB',
+      'KQOMX-W\u0131TPB',
     ],
     exchange: exchange(typing, showing, name, secret),
   };

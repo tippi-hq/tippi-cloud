@@ -1,10 +1,12 @@
 import { toBase64Url } from '@tippi/relay-protocol';
 
-/** Digits and capital letters, without the ones that look like others: I, L, O and U. */
-const CHARACTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** Random bytes from here on are left out, or the first letters would come up more often. */
+const BYTE_LIMIT = 256 - (256 % LETTERS.length);
 /** Long enough that a stranger can't go through all the names while a code is open. */
 const NAME_LENGTH = 6;
 const SECRET_LENGTH = 4;
+const CODE_LENGTH = NAME_LENGTH + SECRET_LENGTH;
 
 /** A pairing code short enough to type. */
 export interface TypedCode {
@@ -15,30 +17,34 @@ export interface TypedCode {
 }
 
 export function newTypedCode(): TypedCode {
-  // 32 characters, so 5 random bits pick one and all are equally likely.
-  const part = (length: number) =>
-    Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) =>
-      CHARACTERS.charAt(byte & 31),
-    ).join('');
-  return { name: part(NAME_LENGTH), secret: part(SECRET_LENGTH) };
+  let letters = '';
+  while (letters.length < CODE_LENGTH) {
+    const [byte = BYTE_LIMIT] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < BYTE_LIMIT) letters += LETTERS.charAt(byte % LETTERS.length);
+  }
+  return split(letters);
 }
 
-/** Writes a code the way people read it: K7QM4X-10TP. */
+/** Writes a code the way people read it: KQOMX-WITPB. */
 export function formatTypedCode({ name, secret }: TypedCode): string {
-  return `${name}-${secret}`;
+  const letters = name + secret;
+  return `${letters.slice(0, CODE_LENGTH / 2)}-${letters.slice(CODE_LENGTH / 2)}`;
 }
 
 /** Reads what someone typed. Returns undefined if it can't be a code. */
 export function parseTypedCode(text: string): TypedCode | undefined {
-  const characters = text
+  const letters = text
     .replace(/[\s\p{Dash_Punctuation}]/gu, '')
     // Only these, because upper-casing other letters differs between languages: ß becomes SS.
     .replace(/[a-z]/g, (letter) => letter.toUpperCase())
-    .replaceAll('O', '0')
-    .replace(/[IL]/g, '1');
-  const valid = [...characters].every((character) => CHARACTERS.includes(character));
-  if (characters.length !== NAME_LENGTH + SECRET_LENGTH || !valid) return undefined;
-  return { name: characters.slice(0, NAME_LENGTH), secret: characters.slice(NAME_LENGTH) };
+    .replaceAll('0', 'O')
+    .replaceAll('1', 'I');
+  const valid = [...letters].every((letter) => LETTERS.includes(letter));
+  return letters.length === CODE_LENGTH && valid ? split(letters) : undefined;
+}
+
+function split(letters: string): TypedCode {
+  return { name: letters.slice(0, NAME_LENGTH), secret: letters.slice(NAME_LENGTH) };
 }
 
 /** The ID the relay knows a typed code by. It says nothing about the secret. */
