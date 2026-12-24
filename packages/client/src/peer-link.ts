@@ -203,15 +203,16 @@ export class PeerLink {
       const reset = { kind: Kind.reset, sessionId, body: new Uint8Array(0) };
       return this.options.transmit(encodeEnvelope(reset));
     }
-    const record = await session.open(Kind.record, body);
-    if (!record || record.length < RECORD_HEADER_BYTES) return;
-    const id = record.slice(1, RECORD_HEADER_BYTES);
-    if (record[0] === RecordType.receipt) {
+    const plaintext = await session.open(Kind.record, body);
+    const record = plaintext && readRecord(plaintext);
+    if (!record) return;
+    const { type, id, content } = record;
+    if (type === RecordType.receipt) {
       this.#receipts.get(toBase64Url(id))?.resolve();
-    } else if (record[0] === RecordType.message) {
+    } else {
       // Not awaited: the app may send to this peer while handling it, which needs this queue.
       this.options
-        .onMessage(record.slice(RECORD_HEADER_BYTES))
+        .onMessage(content)
         .then(() => this.#sendRecord(session, RecordType.receipt, id))
         .catch(() => {
           // No receipt goes out, so the sender knows to send it again.
@@ -289,4 +290,13 @@ function isFor<T extends Initiator | Responder>(
   { sessionId }: Envelope,
 ): handshake is T {
   return !!handshake && toBase64Url(handshake.sessionId) === toBase64Url(sessionId);
+}
+
+/** Reads what was inside a record's encryption. Returns undefined if it isn't one we know. */
+export function readRecord(plaintext: Uint8Array<ArrayBuffer>) {
+  const type = plaintext[0];
+  if (plaintext.length < RECORD_HEADER_BYTES) return undefined;
+  if (type !== RecordType.message && type !== RecordType.receipt) return undefined;
+  const id = plaintext.slice(1, RECORD_HEADER_BYTES);
+  return { type, id, content: plaintext.slice(RECORD_HEADER_BYTES) };
 }

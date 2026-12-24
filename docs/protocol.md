@@ -52,9 +52,10 @@ which keeps the ID out of the URL. Frames are JSON, defined in `packages/protoco
    `"tippi-relay auth v1\0" + host + "\0" + device ID + nonce`.
 3. The relay checks that the key hashes to the ID and that the signature is right, then sends `ready`.
 
-The host is in the signature so that a dishonest relay can't use a device's answer to sign in to
-another relay. A device has 10 seconds to sign in; a later answer is refused. Once it has signed in,
-its older connection is closed, and so are any pairing codes it had open, because the secrets behind
+The host is the one in the relay's address, in lower case, with the port unless it is the default.
+It is in the signature so that a dishonest relay can't use a device's answer to sign in to another
+relay. A device has 10 seconds to sign in; a later answer is refused. Once it has signed in, its
+older connection is closed, and so are any pairing codes it had open, because the secrets behind
 them went with that connection.
 
 **Requests.** Each has a number, and the relay answers `ok` or `error` with that number.
@@ -136,13 +137,14 @@ ignores a new hello.
 
 The body is an 8-byte counter and the AES-256-GCM output. The nonce is four zero bytes and the
 counter. The header is authenticated too. Each direction has its own key and its own counter, which
-starts at 0 and only goes up. The answerer accepts a counter only if it is higher than the last one.
+starts at 0 and only goes up. The receiver accepts a counter only if it is higher than the last one it
+accepted. A record that fails any check is dropped and doesn't move the counter.
 
 Inside the encryption:
 
 | Bytes | Field |
 | --- | --- |
-| 1 | Type: message 0, receipt 1 |
+| 1 | Type: message 0, receipt 1. Anything else is dropped |
 | 16 | Message ID, random |
 | rest | The message. Empty in a receipt |
 
@@ -159,15 +161,35 @@ A device that gets a record for a session it doesn't know, for example after a r
 `reset`. The sender then agrees new keys. A reset isn't authenticated: a forged one costs a handshake
 and nothing else.
 
+## Test vectors
+
+[`packages/client/test-vectors/v1.json`](../packages/client/test-vectors/v1.json) holds a fixed example
+of device IDs, relay sign-in, a pairing code, both handshakes, records in both directions and a reset,
+with every key and one-time value they used. Bytes are base64url. Every implementation has to match
+it, and refuse everything in it that says why it is refused.
+
+- **The parts follow on.** The pairing handshake uses the pairing code's secret, the session handshake
+  uses the pair secret that left, and the records belong to that session.
+- **Records** come in order: `accepted`, then each of `refused`, then `acceptedAfterRefused`, because a
+  refused record changes nothing. Those in `malformed` decrypt, but hold no message or receipt, so
+  they are dropped.
+- **Signatures** are the ones RFC 8032 gives, which are the same every time. Some libraries, such as
+  Apple's CryptoKit, mix in randomness. Their signatures are valid but differ, so with those, check
+  that the vectors' signatures are accepted instead of making them again.
+
+`pnpm --filter @tippi/relay-client make-vectors` writes the file again, from code that shares nothing
+with the client.
+
 ## Pairing
 
 1. The device showing the code makes a 32-byte secret. It opens an `invite` whose ID is
    HKDF-SHA-256 of the secret, labelled `"tippi v1 invite id\0"`. The relay can't work backwards.
 2. The QR code holds the version, the relay's address, the device's ID and the secret:
-   `tippi://pair?v=1&relay=…&host=…&secret=…`
+   `tippi://pair?v=1&relay=…&host=…&secret=…`. The ID and the secret are base64url without padding, and
+   any other spelling of the same bytes is refused.
 3. The other device scans it and sends `join`. The relay uses up the code and tells the first device.
-4. The two run a handshake with purpose 1 and the code's secret. The relay doesn't know that secret,
-   so it can't put itself in the middle.
+4. The device that scanned the code starts a handshake with purpose 1 and the code's secret. The
+   relay doesn't know that secret, so it can't put itself in the middle.
 5. Both keep the new pair secret, send `confirm`, and forget the code's secret.
 
 Anyone who sees the code can pair, once. Whoever is first uses it up.

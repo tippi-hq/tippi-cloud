@@ -33,6 +33,8 @@ export interface HandshakeContext {
   readonly sharedSecret: Uint8Array<ArrayBuffer>;
 }
 
+type Encapsulated = Awaited<ReturnType<typeof encapsulate>>;
+
 const PUBLIC_KEY_BYTES = 32;
 const SIGNATURE_BYTES = 64;
 const PROOF_BYTES = PUBLIC_KEY_BYTES + SIGNATURE_BYTES;
@@ -46,16 +48,17 @@ export function purposeOf(hello: Envelope): Purpose | undefined {
 
 /** The side that starts a handshake. */
 export class Initiator {
-  readonly sessionId = newSessionId();
   #established: Established | undefined;
 
-  private constructor(
+  /** Use `start`. Only the test vectors bring their own one-time values. */
+  constructor(
     private readonly context: HandshakeContext,
     private readonly keyPair: KemKeyPair,
+    readonly sessionId: Uint8Array<ArrayBuffer>,
   ) {}
 
   static async start(context: HandshakeContext): Promise<Initiator> {
-    return new Initiator(context, await generateKemKeyPair());
+    return new Initiator(context, await generateKemKeyPair(), newSessionId());
   }
 
   get purpose(): Purpose {
@@ -124,16 +127,24 @@ export class Responder {
 
   static async answer(context: HandshakeContext, hello: Envelope): Promise<Responder | undefined> {
     if (purposeOf(hello) !== context.purpose) return undefined;
-    const { identity, peer, purpose } = context;
-    const { sessionId } = hello;
-    let encapsulated: Awaited<ReturnType<typeof encapsulate>>;
+    let encapsulated: Encapsulated;
     try {
       encapsulated = await encapsulate(hello.body.slice(1));
     } catch {
       // The bytes aren't a valid public key, so there is nothing to answer.
       return undefined;
     }
-    const { ciphertext, secret } = encapsulated;
+    return Responder.answerWith(context, hello, encapsulated);
+  }
+
+  /** Use `answer`. Only the test vectors bring their own one-time secret. */
+  static async answerWith(
+    context: HandshakeContext,
+    hello: Envelope,
+    { ciphertext, secret }: Encapsulated,
+  ): Promise<Responder> {
+    const { identity, peer, purpose } = context;
+    const { sessionId } = hello;
     const transcript = await transcriptOf({
       purpose,
       initiator: peer,
