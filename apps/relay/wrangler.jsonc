@@ -3,6 +3,8 @@
   "name": "tippi-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-17",
+  // For checking certificates, which Web Crypto can't.
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false,
@@ -11,7 +13,8 @@
   "durable_objects": {
     "bindings": [
       { "name": "DEVICES", "class_name": "DeviceObject" },
-      { "name": "CODES", "class_name": "CodeObject" }
+      { "name": "CODES", "class_name": "CodeObject" },
+      { "name": "PHONES", "class_name": "PhoneObject" }
     ]
   },
   // New connections from one network address, in each Cloudflare location. Generous, because an
@@ -31,6 +34,7 @@
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["DeviceObject"] },
-    { "tag": "v2", "new_sqlite_classes": ["CodeObject"] }
+    { "tag": "v2", "new_sqlite_classes": ["CodeObject"] },
+    { "tag": "v3", "new_sqlite_classes": ["PhoneObject"] }
   ]
 }

@@ -102,6 +102,38 @@ a code the same device published. If the relay itself fails halfway, a code can 
 | New connections from one IPv6 /48 | about 1,200 a minute, counted the same way |
 | Connections waiting to sign in | 10 per device ID. One more closes the oldest |
 
+## Waking a phone
+
+A phone closes its connection when its app isn't open, so a machine with news has to wake it. That goes
+through Apple or Google, and only tippi's own relay holds their keys. Machines and phones ask it directly,
+over HTTPS, whichever relay they use to talk. A self-hosted relay has nothing to do with it.
+
+1. For each machine, the phone makes a **wake key** of 32 random bytes and registers it with its push token.
+2. It gives the key to that machine, inside the encrypted link.
+3. The machine sends the key to wake the phone. The phone then connects and asks for the news.
+
+| Request, as `POST` with JSON | From | Answer |
+| --- | --- | --- |
+| `/v1/push/register` with `platform`, `key`, `token`, `proof`, and `keyId` on iOS | Phone | 204, or 403 if it isn't the tippi app |
+| `/v1/push/wake` with `key` | Machine | 204. 404: no phone has this key any more. 429: too often. 502: try again later |
+| `/v1/push/forget` with `key` | Phone | 204 |
+
+- **The push says nothing.** It is the same for everyone. An iPhone has to show something, so it holds one
+  sentence for when the app can't fetch the news in time.
+- **The key is the permission.** The relay stores only its SHA-256, so what it stores can't wake anyone. A
+  phone that unpairs a machine forgets that machine's key.
+- **The proof** shows that the app is really tippi's: an attestation from App Attest, or a token from Play
+  Integrity. It covers the SHA-256 of `"tippi wake v1\0" + host + "\0" + key + token`. Using it again only
+  repeats the same registration, so it needs no challenge. An iPhone app built with Xcode is woken through
+  Apple's test servers.
+- **What the relay learns:** the push token and the network address of a phone and of the machine that wakes
+  it, and when. Not their device IDs, nor what the news is.
+
+| Limit | Value |
+| --- | --- |
+| Wakes for one key | 20 at once, then one a minute |
+| A registration lasts | 90 days. The app registers again every 30 |
+
 ## Between two devices
 
 The relay carries these as opaque bytes in `send`. Every one starts with the same header:

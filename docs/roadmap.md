@@ -8,7 +8,7 @@ Steps are built in order. Each one is usable and tested before the next starts.
 | 2 | Docker image for self-hosting, running the same relay code on Node | Built. No published image yet |
 | 3 | Direct links between devices with WebRTC, using the relay to set them up | Next |
 | 4 | File uploads for when there is no direct link | |
-| 5 | Push notifications, App Attest and Play Integrity | With the phone apps |
+| 5 | Push notifications, App Attest and Play Integrity | Built, not live. Not yet tried with Apple and Google |
 
 Before launch:
 
@@ -34,8 +34,8 @@ Before launch:
 
 **Push**
 - A push is an empty wake-up ping. The phone fetches the message itself.
-- Pushes go through tippi's own relay, which holds the Apple and Google keys. Self-hosted relays
-  forward their pings to it.
+- Pushes go through tippi's own relay, which holds the Apple and Google keys. Machines ask it directly,
+  whichever relay they use to talk, so a self-hosted relay needs nothing for it.
 
 **Logs**
 - Counts only. The Docker image writes them to standard output.

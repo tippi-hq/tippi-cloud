@@ -16,10 +16,13 @@ import {
 } from './device-relay.js';
 import { DeviceStore } from './device-store.js';
 import { offeredDeviceId } from './offered-device.js';
+import type { PushSecrets } from './push/env.js';
+import type { PhoneObject } from './push/phone-object.js';
 
-export interface Env {
+export interface Env extends PushSecrets {
   DEVICES: DurableObjectNamespace<DeviceObject>;
   CODES: DurableObjectNamespace<CodeObject>;
+  PHONES: DurableObjectNamespace<PhoneObject>;
   CONNECTIONS_PER_ADDRESS: RateLimit;
   CONNECTIONS_PER_NETWORK: RateLimit;
 }

@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@levischuck/tiny-cbor": "0.4.2",
     "@tippi/relay-protocol": "workspace:*",
     "hono": "5.0.5",
     "ws": "8.23.4",
