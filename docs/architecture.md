@@ -24,7 +24,7 @@ It is the first service in tippi cloud, and anyone can host it.
 
 - **It stores two things:** which devices this one is paired with, and its open pairing codes. A
   pairing code is stored by an ID that can't be turned back into the code. For a code that people type,
-  the ID gives away its first half, and never its secret half. Messages are never stored.
+  the ID gives away its name, and never its secret. Messages are never stored.
 - **Both lists must agree.** Device A's side checks that B is on A's list, and B's side checks that
   A is on B's, before anything is delivered.
 - **The behaviour is in `device-relay.ts`, `device-store.ts` and `code-directory.ts`,** which know
@@ -64,8 +64,9 @@ It is the first service in tippi cloud, and anyone can host it.
 - **Reconnecting.** When the connection drops, `onClosed` fires and the app connects again. A pairing
   code on screen stops working then. Show a new QR code, but a new typed code only when a person asks:
   a relay that drops connections could otherwise guess at one after another.
-- **Used codes.** When `onCodeUsed` fires, take the code off the screen, and ask before showing another
-  typed one.
+- **Used codes.** When `onCodeUsed` fires, take the code off the screen. `onPaired` or `onPairingFailed`
+  follows within about 15 seconds. If it failed, say so, because it may have been a guess, and ask before
+  showing another typed one.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.
@@ -79,6 +80,6 @@ It is the first service in tippi cloud, and anyone can host it.
 | End-to-end encryption on direct links too | WebRTC's own encryption can't be relied on to be post-quantum yet |
 | Nothing stored for offline devices | The sender keeps the message. The relay has nothing to lose or hand over |
 | Device IDs stay out of URLs | Proxies and access logs record URLs |
-| A typed code has half its characters for the name | The relay has to find the device without learning enough to pair |
+| A typed code has six of its ten characters for the name | The relay has to find the device without learning enough to pair, and a stranger must not be able to try every name |
 | No TURN server | The relay itself carries what a direct link can't |
 | Hono on Cloudflare, plain Node in Docker | The Node version has two routes, so a framework would only add code |

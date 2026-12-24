@@ -2,32 +2,40 @@
   "version": 2,
   "typingDeviceId": "KPe4S1E6-HWK062FEJHtqQPYhUqXuOQ5Qtq-4LwClOw",
   "showingDeviceId": "Dayluf_JxKUOu04nLHJ05JeNW-EKLOjRC5Enfxb2RAc",
-  "code": "K7QM-4X10",
-  "name": "K7QM",
-  "secret": "4X10",
-  "inviteId": "D3hSzfnc69E4FwHdnTBi7phqF6A5z5F2Ptdyf0kffo0",
-  "sameCode": ["K7QM4X10", "k7qm-4x10", " K7QM 4XIO ", "k7qm-4xlo", "K7QM–4X10", "K7QM 4X10"],
+  "code": "K7QM4X-10TP",
+  "name": "K7QM4X",
+  "secret": "10TP",
+  "inviteId": "9AKG5y24TlqnzadU7QL3RjTxaVUETRQzzboVeA9nhP8",
+  "sameCode": [
+    "K7QM4X10TP",
+    "k7qm4x-10tp",
+    " K7QM4 XIOTP ",
+    "k7qm-4xlo-tp",
+    "K7QM4X–10TP",
+    "K7QM4X 10TP"
+  ],
   "notCodes": [
     "",
-    "K7QM-4X1",
-    "K7QM-4X100",
-    "K7QM-4X1U",
-    "K7QM_4X10",
-    "K7QM-4X1é",
-    "K7QM-4ß1",
-    "K7QM-4Xı0"
+    "K7QM-4X10",
+    "K7QM4X-10T",
+    "K7QM4X-10TP0",
+    "K7QM4X-10TU",
+    "K7QM4X_10TP",
+    "K7QM4X-10Té",
+    "K7QM4X-1ß0",
+    "K7QM4X-ı0TP"
   ],
   "exchange": {
     "sessionId": "6w5rzXX9u5l4G-fEmmI5jg",
     "typingScalar": "UJxunnIDuNxUxNsnrROya-Jz3r_wKxDvWQORxqz-3gg",
     "showingScalar": "m1SiTrDy2H4MN4v8arqmDrxN1cptcKW9iT4VTgxXmgE",
-    "generator": "rGIVglD5iKoibnE2KUvn8B3ci9CsqpQdaUffv2qokzU",
-    "sharedPoint": "OLYca9L89wEyk6hN0NBnG85spmkdNYI2AFLHTpSwq0E",
-    "key": "TfDnOdHwiC7iAqG3SlPONQoo1I4B60d5fUPBHq5zwTraBsR_o8rVOe1rlZWsceyLtCcxbPICXcsIfr7-QuGZkw",
-    "check": "ywcRKbnqrARg6jVaeUoVUYl2vXPO82tzjuudob9EiWQ",
-    "sharedSecret": "C768x44U2nuwPaHu1u4zc1hyGEWHds-Rs9zJqJ-SDZY",
-    "start": "AgfrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagY",
-    "answer": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA",
+    "generator": "Lh3W0JCm83TFD3p_Q0JJ2s0TnZzJ7L1NjhiwD23xGD8",
+    "sharedPoint": "IKWyOas5CzcC4Hs_YJ71gVbpx62YtUk86TInRJKzCmo",
+    "key": "fDUweMvrFPHshPV1gchxCMVzSu4chZUSXC2JP6AfG0CxZA67ndIYuYLKEM_01QO-rEorpEmBuAf-6o5fWori6Q",
+    "check": "275YoOilkkARNuCZWmPZm4VxketppoIuaLR6or0PFqY",
+    "sharedSecret": "aafRVXPLpwHYjkv-9kjeMBG5s7XT9gpXhM2D7hex65w",
+    "start": "AgfrDmvNdf27mXgb58SaYjmO6I64yaKauk215MN8emumi4I5QU3WQJHathjemA5w8Co",
+    "answer": "AgjrDmvNdf27mXgb58SaYjmObp2CA2x4RfrMuoyACou9Se5R3gfQ8lrRJUojMFKqpD3bvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8Wpg",
     "refusedStarts": [
       {
         "why": "its share is not a point",
@@ -39,41 +47,41 @@
       },
       {
         "why": "it is cut short",
-        "envelope": "AgfrDmvNdf27mXgb58SaYjmOumUzrtsj9VL6zQ7FOwmeOJ_FSlCQ7FxG2Pmu_-NqBg"
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmOjrjJopq6TbXkw3x6a6aLgjlBTdZAkdq2GN6YDnDwKg"
       },
       {
         "why": "it is too long",
-        "envelope": "AgfrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagYA"
+        "envelope": "AgfrDmvNdf27mXgb58SaYjmO6I64yaKauk215MN8emumi4I5QU3WQJHathjemA5w8CoA"
       }
     ],
     "refusedAnswers": [
       {
         "why": "the other device has another code",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOnl-lRjyo90PEdVQOKcAbXNA9jG81OBNOqOlniFKxJi8VDVR2l2jSSxax6O__uDHCtP0IPJGH37lk7ltqSMLwSg"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOHsYCdUKm7X8suyNW-MH7udAijqOVEJTLYPGJLEu1znmOkwGCyN82GtGWoUB5wxZ5sOdv7BUR6Ov84Vbfss3kew"
       },
       {
         "why": "the check was changed",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZQ"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmObp2CA2x4RfrMuoyACou9Se5R3gfQ8lrRJUojMFKqpD3bvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8Wpw"
       },
       {
         "why": "the share was changed",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmObLplM67bI_VS-s0OxTsJnjifxUpQkOxcRtj5rv_jagbLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmO6I64yaKauk215MN8emumi4I5QU3WQJHathjemA5w8Crbvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8Wpg"
       },
       {
         "why": "its share is not a point",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOKzxrjE84AOeu9oZAJbTteb1ZkRfkJ8Qb1H2T1lS0pRzLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOKzxrjE84AOeu9oZAJbTteb1ZkRfkJ8Qb1H2T1lS0pRzbvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8Wpg"
       },
       {
         "why": "its share is the neutral element",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZA"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADbvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8Wpg"
       },
       {
         "why": "it is cut short",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxUHESm56qwEYOo1WnlKFVGJdr1zzvNrc47rnaG_RIlk"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmObp2CA2x4RfrMuoyACou9Se5R3gfQ8lrRJUojMFKqpD2-WKDopZJAETbgmVpj2ZuFcZHraaaCLmi0eqK9Dxam"
       },
       {
         "why": "it is too long",
-        "envelope": "AgjrDmvNdf27mXgb58SaYjmOQIxy_hR9siM6DibwtJ9jYSi7JzlrPRsZkWUftK7oxxXLBxEpueqsBGDqNVp5ShVRiXa9c87za3OO652hv0SJZAA"
+        "envelope": "AgjrDmvNdf27mXgb58SaYjmObp2CA2x4RfrMuoyACou9Se5R3gfQ8lrRJUojMFKqpD3bvlig6KWSQBE24JlaY9mbhXGR62mmgi5otHqivQ8WpgA"
       }
     ]
   }

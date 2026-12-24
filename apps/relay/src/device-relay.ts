@@ -102,7 +102,9 @@ export class DeviceRelay implements RemoteDevice {
     const live = this.#live();
     if (!live) return 'offline';
     const added = this.store.addPendingPeer(guest, Date.now());
-    if (added === 'ok') send(live, { type: 'joined', peer: guest, invite });
+    // Told even if there is no room for the guest, because the code on its screen is used up.
+    send(live, { type: 'joined', peer: guest, invite });
+    if (added !== 'ok') send(live, { type: 'unpaired', peer: guest });
     return added;
   }
 
@@ -127,6 +129,7 @@ export class DeviceRelay implements RemoteDevice {
       case 'invite':
         return this.store.openInvite(frame.invite, now);
       case 'join':
+        if (!this.store.hasRoomFor(frame.host, now)) return 'too_many_peers';
         return this.#join(frame.host, { invite: frame.invite, guest: self, found: false });
       case 'publish': {
         const invite = published(frame.invite);
@@ -136,6 +139,9 @@ export class DeviceRelay implements RemoteDevice {
         return 'invite_taken';
       }
       case 'find': {
+        // Both checked first, or the code would be used up for nothing.
+        if (!this.store.hasRoom(now)) return 'too_many_peers';
+        if (this.store.hasInvite(published(frame.invite), now)) return 'invite_invalid';
         const host = await this.directory.take(frame.invite);
         if (!host) return 'invite_invalid';
         const joined = await this.#join(host, { invite: frame.invite, guest: self, found: true });
@@ -156,9 +162,12 @@ export class DeviceRelay implements RemoteDevice {
 
   async #join(host: string, claim: Claim): Promise<'ok' | RelayErrorCode> {
     if (host === claim.guest) return 'invite_invalid';
-    if (!this.store.hasRoomFor(host, Date.now())) return 'too_many_peers';
     const claimed = await this.device(host).claimInvite(claim);
-    return claimed === 'ok' ? this.store.addPendingPeer(host, Date.now()) : claimed;
+    if (claimed !== 'ok') return claimed;
+    const added = this.store.addPendingPeer(host, Date.now());
+    // Another request took the last place meanwhile.
+    if (added !== 'ok') await this.device(host).forget(claim.guest);
+    return added;
   }
 
   async #authenticate(
@@ -177,9 +186,15 @@ export class DeviceRelay implements RemoteDevice {
       if (other.state.status === 'ready') other.close(CloseCode.replaced, 'Connected elsewhere');
     }
     // The secrets behind this device's codes went with its last connection, so they can't work now.
-    this.store.closeInvites();
+    const closed = this.store.closeInvites();
     connection.state = { status: 'ready', deviceId: state.deviceId, host: state.host, finds: 0 };
     send(connection, { type: 'ready' });
+    // Free for others at once, or a device could keep taking more by connecting again and again.
+    await Promise.all(
+      closed
+        .filter((id) => id.startsWith(PUBLISHED))
+        .map((id) => this.directory.release(id.slice(PUBLISHED.length), state.deviceId)),
+    );
   }
 
   /**
@@ -223,7 +238,8 @@ async function isSignedBy(
  * How a device stores a published code. `join` can't name one like this, so the only way to use it is
  * `find`, which has a limit.
  */
-const published = (invite: string) => `published ${invite}`;
+const PUBLISHED = 'published ';
+const published = (invite: string) => `${PUBLISHED}${invite}`;
 
 function send(connection: Connection, frame: RelayFrame): void {
   connection.send(JSON.stringify(frame));

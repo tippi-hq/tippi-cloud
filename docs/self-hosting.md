@@ -59,4 +59,6 @@ address. Never publish the relay's own port while it is `true`.
 - **Update** with `git pull`, then `docker compose up -d --build`. Devices reconnect by themselves once
   their app does.
 - **One container only.** The relay keeps connections in memory, so two copies can't share the work.
-- **Logs** are one line a minute with the number of devices and messages. Nothing about who or what.
+- **Logs** are one line a minute with the number of devices, messages, published typed codes and failed
+  lookups of them. Nothing about who or what. Many more of the last two than usual can mean that someone
+  is trying out codes.

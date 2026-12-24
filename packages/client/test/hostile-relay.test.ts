@@ -1,72 +1,10 @@
 import { fromBase64Url, toBase64Url } from '@tippi/relay-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startCode } from '../src/cpace.js';
 import { encodeEnvelope, Kind } from '../src/envelope.js';
-import { createIdentity, DeviceLink } from '../src/index.js';
-import { newTypedCode } from '../src/typed-code.js';
-
-type Frame = Record<string, unknown> & { type: string; id: number };
-
-const stranger = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-
-/** A relay that signs any device in, then answers each request however the test likes. */
-function relayThat(answer: (frame: Frame, tell: (frame: object) => void, end: () => void) => void) {
-  const frames: Frame[] = [];
-  class FakeSocket extends EventTarget {
-    constructor() {
-      super();
-      queueMicrotask(() => this.#tell({ type: 'challenge', nonce: stranger }));
-    }
-    send(data: string): void {
-      const frame: Frame = JSON.parse(data);
-      if (frame.type === 'auth') {
-        this.#tell({ type: 'ready' });
-        return;
-      }
-      frames.push(frame);
-      answer(
-        frame,
-        (reply) => this.#tell(reply),
-        () => this.close(),
-      );
-    }
-    close(): void {
-      this.dispatchEvent(new Event('close'));
-    }
-    #tell(frame: object): void {
-      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(frame) }));
-    }
-  }
-  vi.stubGlobal('WebSocket', FakeSocket);
-  return frames;
-}
-
-async function connect() {
-  const identity = await createIdentity();
-  const onCodeUsed = vi.fn();
-  const connectAgain = () =>
-    DeviceLink.connect({
-      identity,
-      relayUrl: 'wss://relay.example.com',
-      peers: { get: async () => undefined, set: async () => {}, delete: async () => {} },
-      onMessage: async () => {},
-      onCodeUsed,
-    });
-  return { identity, onCodeUsed, connectAgain, link: await connectAgain() };
-}
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
-const sends = (frames: Frame[]) => frames.filter(({ type }) => type === 'send');
-
-/** A guess at a code, as a relay would send it after making up a device. */
-async function guessFor(showing: string) {
-  const sessionId = crypto.getRandomValues(new Uint8Array(16));
-  const { start } = await startCode({ code: newTypedCode(), typing: stranger, showing, sessionId });
-  const payload = toBase64Url(encodeEnvelope({ kind: Kind.codeStart, sessionId, body: start }));
-  return { type: 'message', from: stranger, payload };
-}
+import { connect, guessFor, relayThat, sends, settle, stranger } from './pretend-relay.js';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -114,14 +52,43 @@ describe('a relay that wants to guess a typed code', () => {
       tell({ type: 'message', from: stranger, payload });
     });
     const { link, connectAgain } = await connect();
-    await expect(link.pair('H0ST-1LE5')).rejects.toMatchObject({ code: 'pairing_code_wrong' });
+    await expect(link.pair('H0STAA-1LE5')).rejects.toMatchObject({ code: 'pairing_code_wrong' });
     link.close();
     const again = await connectAgain();
     for (const each of [link, again]) {
-      await expect(each.pair('host ile5')).rejects.toMatchObject({ code: 'invite_invalid' });
+      await expect(each.pair('hosta aile5')).rejects.toMatchObject({ code: 'invite_invalid' });
     }
     expect(sends(frames)).toHaveLength(1);
   });
+
+  it('gets one try when the same code is typed twice at once', async () => {
+    const frames = relayThat((frame, tell) => {
+      if (frame.type === 'find') {
+        const host = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+        return tell({ type: 'found', id: frame.id, host });
+      }
+      tell({ type: 'ok', id: frame.id });
+    });
+    const { link } = await connect();
+    const first = link.pair('TW1CE4-TAPS').catch((error: unknown) => error);
+    const others = ['TW1CE4-TAPS', 'twice4 taps'].map((code) => link.pair(code));
+    for (const each of others) await expect(each).rejects.toMatchObject({ code: 'invite_invalid' });
+    await vi.waitFor(() => expect(sends(frames)).toHaveLength(1));
+    link.close();
+    expect(await first).toMatchObject({ code: 'closed' });
+    expect(frames.filter(({ type }) => type === 'find')).toHaveLength(1);
+  });
+});
+
+it('a typed code that led to no device can be typed again', async () => {
+  const frames = relayThat((frame, tell) =>
+    tell({ type: 'error', id: frame.id, code: 'invite_invalid' }),
+  );
+  const { link } = await connect();
+  for (let count = 0; count < 2; count++) {
+    await expect(link.pair('TRYAGA-1N00')).rejects.toMatchObject({ code: 'invite_invalid' });
+  }
+  expect(frames).toHaveLength(2);
 });
 
 describe('pairing with a typed code ends at once', () => {
@@ -132,7 +99,7 @@ describe('pairing with a typed code ends at once', () => {
       if (frame.type === 'send') setTimeout(end, 20);
     });
     const { link } = await connect();
-    await expect(link.pair('DR0P-PED1')).rejects.toMatchObject({ code: 'closed' });
+    await expect(link.pair('DR0PPE-D123')).rejects.toMatchObject({ code: 'closed' });
   });
 
   it('when the other device unpairs', async () => {
@@ -142,6 +109,6 @@ describe('pairing with a typed code ends at once', () => {
       if (frame.type === 'send') tell({ type: 'unpaired', peer: stranger });
     });
     const { link } = await connect();
-    await expect(link.pair('G0NE-AWAY')).rejects.toMatchObject({ code: 'not_paired' });
+    await expect(link.pair('G0NEFA-RAWY')).rejects.toMatchObject({ code: 'not_paired' });
   });
 });

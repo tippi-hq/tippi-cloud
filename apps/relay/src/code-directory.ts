@@ -7,6 +7,8 @@ export interface Directory {
   publish(invite: string, device: string): Promise<boolean>;
   /** Uses up a code. Returns the device that published it. */
   take(invite: string): Promise<string | undefined>;
+  /** Frees a code, if this device published it. */
+  release(invite: string, device: string): Promise<void>;
 }
 
 /** Makes the directory's table, if the database doesn't have it yet. */
@@ -36,4 +38,10 @@ export function takeCode(sql: Sql, invite: string, now: number): string | undefi
   const [row] = sql(`DELETE FROM published WHERE id = ? RETURNING device, expires_at`, invite);
   if (!row || Number(row.expires_at) <= now) return undefined;
   return String(row.device);
+}
+
+/** Frees a code, if this device published it. Another one may have taken it since. */
+export function releaseCode(sql: Sql, invite: string, device: string): void {
+  if (sql(`SELECT 1 FROM sqlite_master WHERE name = 'published'`).length === 0) return;
+  sql(`DELETE FROM published WHERE id = ? AND device = ?`, invite, device);
 }

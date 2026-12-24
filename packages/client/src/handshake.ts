@@ -65,6 +65,11 @@ export class Initiator {
     return this.context.purpose;
   }
 
+  /** What this handshake was started with, which may have ended since. */
+  get sharedSecret(): Uint8Array<ArrayBuffer> {
+    return this.context.sharedSecret;
+  }
+
   /** Whether the finish message has gone out, so the peer may already be using this session. */
   get isFinishing(): boolean {
     return this.#established !== undefined;
@@ -165,6 +170,11 @@ export class Responder {
 
   get purpose(): Purpose {
     return this.context.purpose;
+  }
+
+  /** What this handshake was started with, which may have ended since. */
+  get sharedSecret(): Uint8Array<ArrayBuffer> {
+    return this.context.sharedSecret;
   }
 
   get sessionId(): Uint8Array<ArrayBuffer> {

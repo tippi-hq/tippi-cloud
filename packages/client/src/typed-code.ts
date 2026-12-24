@@ -2,7 +2,9 @@ import { toBase64Url } from '@tippi/relay-protocol';
 
 /** Digits and capital letters, without the ones that look like others: I, L, O and U. */
 const CHARACTERS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-const PART_LENGTH = 4;
+/** Long enough that a stranger can't go through all the names while a code is open. */
+const NAME_LENGTH = 6;
+const SECRET_LENGTH = 4;
 
 /** A pairing code short enough to type. */
 export interface TypedCode {
@@ -14,14 +16,14 @@ export interface TypedCode {
 
 export function newTypedCode(): TypedCode {
   // 32 characters, so 5 random bits pick one and all are equally likely.
-  const part = () =>
-    Array.from(crypto.getRandomValues(new Uint8Array(PART_LENGTH)), (byte) =>
+  const part = (length: number) =>
+    Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) =>
       CHARACTERS.charAt(byte & 31),
     ).join('');
-  return { name: part(), secret: part() };
+  return { name: part(NAME_LENGTH), secret: part(SECRET_LENGTH) };
 }
 
-/** Writes a code the way people read it: K7QM-4XTP. */
+/** Writes a code the way people read it: K7QM4X-10TP. */
 export function formatTypedCode({ name, secret }: TypedCode): string {
   return `${name}-${secret}`;
 }
@@ -35,11 +37,11 @@ export function parseTypedCode(text: string): TypedCode | undefined {
     .replaceAll('O', '0')
     .replace(/[IL]/g, '1');
   const valid = [...characters].every((character) => CHARACTERS.includes(character));
-  if (characters.length !== 2 * PART_LENGTH || !valid) return undefined;
-  return { name: characters.slice(0, PART_LENGTH), secret: characters.slice(PART_LENGTH) };
+  if (characters.length !== NAME_LENGTH + SECRET_LENGTH || !valid) return undefined;
+  return { name: characters.slice(0, NAME_LENGTH), secret: characters.slice(NAME_LENGTH) };
 }
 
-/** The ID the relay knows a typed code by. It says nothing about the secret half. */
+/** The ID the relay knows a typed code by. It says nothing about the secret. */
 export async function inviteIdForName(name: string): Promise<string> {
   const encoder = new TextEncoder();
   const input = await crypto.subtle.importKey('raw', encoder.encode(name), 'HKDF', false, [

@@ -60,7 +60,7 @@ The host is the one in the relay's address, in lower case, with the port unless 
 It is in the signature so that a dishonest relay can't use a device's answer to sign in to another
 relay. A device has 10 seconds to sign in; a later answer is refused. Once it has signed in, its
 older connection is closed, and so are any pairing codes it had open, because the secrets behind
-them went with that connection.
+them went with that connection. Other devices can use the names of its published codes again.
 
 **Requests.** Each has a number, and the relay answers `ok` or `error` with that number.
 
@@ -82,7 +82,10 @@ them went with that connection.
 | `invite_taken` | This code is already open. Make a new one |
 | `too_many_invites`, `too_many_peers`, `too_many_finds` | Over the limit |
 
-**Events.** `joined`, `message` and `unpaired` arrive without being asked for.
+**Events.** `joined`, `message` and `unpaired` arrive without being asked for. `joined` comes whenever a
+code of this device is used up. If there is no room for the other device, `unpaired` follows at once. Two
+requests are refused without using up the code: one from a device whose own list is full, and a `find` for
+a code the same device published. If the relay itself fails halfway, a code can be gone without `joined`.
 
 **Keep-alive.** The device sends the text `ping` and the relay answers `pong`, without waking up.
 
@@ -96,6 +99,7 @@ them went with that connection.
 | Paired devices | 100 per device |
 | Messages per connection | 50 a second, bursts of 200. Devices pace themselves at 40, bursts of 100 |
 | New connections from one address | about 120 a minute, on Cloudflare in each location. IPv6 counts by /64 |
+| New connections from one IPv6 /48 | about 1,200 a minute, counted the same way |
 | Connections waiting to sign in | 10 per device ID. One more closes the oldest |
 
 ## Between two devices
@@ -205,18 +209,23 @@ with the client.
 
 Anyone who sees the code can pair, once. Whoever is first uses it up.
 
+**The device showing the code gives up** when the pairing hasn't finished 15 seconds after step 3, or as
+soon as it can't finish any more. It then unpairs, so the other device can't send it anything either, and
+tells its user. A handshake counts only while the code it began with is valid: the time is checked again
+when it ends, because a relay can hold a message back.
+
 **If pairing fails** after step 3, the device that scanned the code unpairs. One side may already think
 it worked, and ending it on both never leaves half a pairing. If that device can't reach the relay
 either, the other one keeps a pairing that doesn't answer until they pair again.
 
 ## Typed codes
 
-For when a phone can't scan. A typed code has 8 characters, such as `K7QM-4XTP`, and works like a QR
+For when a phone can't scan. A typed code has 10 characters, such as `K7QM4X-10TP`, and works like a QR
 code: once, for five minutes, and only while the device showing it stays connected.
 
 - **Characters** are the digits and the capital letters without I, L, O and U. When reading one, case,
   spaces and dashes of any kind don't matter, O counts as 0, and I and L count as 1.
-- **The first four are the name.** The relay finds the device by it. **The last four are the secret,**
+- **The first six are the name.** The relay finds the device by it. **The last four are the secret,**
   which never leaves either device.
 - It doesn't hold a relay's address, so it only works on the relay the phone already uses.
 
@@ -224,7 +233,7 @@ Four characters are far too few to use as a key: whoever sees one message encryp
 all million. CPace turns them into a full-strength key, and lets each side of an exchange test **one**
 guess and no more.
 
-1. The device showing the code picks 8 random characters. It sends `publish` with an ID that is
+1. The device showing the code picks 10 random characters. It sends `publish` with an ID that is
    HKDF-SHA-256 of the name, labelled `"tippi v2 code name\0"`. If the ID is taken, it starts again.
 2. The other device works out the same ID and sends `find`. The relay uses up the code, tells the
    first device with `joined`, and answers with the first device's ID.
@@ -256,15 +265,20 @@ point, or that leads to the neutral element, ends the exchange.
   screen at `joined`, and answers one code start. If pairing then fails, someone may have guessed. It says
   so, and makes the next code only when a person asks. The same goes for a lost connection. If it made
   new codes by itself, a dishonest relay could guess again and again.
-- The device where it was typed never uses the same code again once `find` has found a device, even
-  after connecting again.
+- The device showing it has one typed code at a time. A new one ends the one before.
+- The device where it was typed doesn't use the same code again, unless `find` found no device. That also
+  holds when it is typed twice at once, and after connecting again. The app forgets this when it restarts,
+  so typing a used code again after that gives a dishonest relay one more guess.
 
 **What this gives up.** A QR code can't be guessed. With a typed code, each try has a chance of one in
 2^20, about a million, to pair with a device it shouldn't:
 
-- A stranger has to guess the name first, and each wrong secret uses up a code that a person made. From
-  many addresses at once, a stranger could use up most open codes this way, so that typed codes stop
-  working for a while. QR codes are not affected.
+- A stranger has to guess the name first, and each wrong secret uses up a code that a person made. There
+  are 2^30 names, about a billion. Each connection can test ten: five with `find`, and five with
+  `publish`, which says when a name is taken. That is 6,000 for one address in the five minutes a code
+  lives, so trying them all takes some 180,000 IPv4 addresses, or 18,000 IPv6 /48 networks. Cloudflare
+  counts in each of its locations, so someone who reaches many of those needs fewer. This would stop
+  typed codes from working for a while. QR codes are not affected.
 - A dishonest relay knows the name, so it can try each code once with each of the two devices. Each
   failed try is a pairing that fails in front of the user.
 

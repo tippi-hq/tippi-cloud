@@ -21,6 +21,7 @@ export interface Env {
   DEVICES: DurableObjectNamespace<DeviceObject>;
   CODES: DurableObjectNamespace<CodeObject>;
   CONNECTIONS_PER_ADDRESS: RateLimit;
+  CONNECTIONS_PER_NETWORK: RateLimit;
 }
 
 /** Runs one device's relay on Cloudflare. It sleeps while the device is idle but connected. */

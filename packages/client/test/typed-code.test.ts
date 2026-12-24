@@ -116,8 +116,8 @@ describe('an exchange', () => {
   });
 
   it.each<[string, Partial<CodeContext>]>([
-    ['a different secret', { code: { ...context.code, secret: '4X11' } }],
-    ['a different name', { code: { ...context.code, name: 'K7QN' } }],
+    ['a different secret', { code: { ...context.code, secret: '10TQ' } }],
+    ['a different name', { code: { ...context.code, name: 'K7QM4Y' } }],
     ['the relay naming another device', { showing: vectors.typingDeviceId }],
     ['a different session', { sessionId: new Uint8Array(16) }],
   ])('fails with %s', async (_name, change) => {
@@ -134,7 +134,9 @@ it('an answer from another exchange is ignored', async () => {
   const pairing = new TypedPairing({
     deviceId: typing,
     transmit: async (_peer, bytes) => sent.resolve(new Uint8Array(bytes)),
+    isTrying: () => true,
     onSecret: () => undefined,
+    onFailed: () => undefined,
   });
   const agreed = pairing.agree(showing, code);
   const start = decodeEnvelope(await sent.promise);
@@ -157,13 +159,20 @@ describe('the device showing a code', () => {
 
   function showing() {
     const sent: Uint8Array[] = [];
-    const secrets: Uint8Array[] = [];
+    const secrets: { secret: Uint8Array; expiresAt: number }[] = [];
+    const trying = new Map<string, string>();
+    const failed: string[] = [];
     const pairing = new TypedPairing({
       deviceId: vectors.showingDeviceId,
       transmit: async (_peer, bytes) => void sent.push(bytes),
-      onSecret: (_peer, secret) => void secrets.push(secret),
+      isTrying: (peer, invite) => trying.get(peer) === invite,
+      onSecret: (_peer, opened) => void secrets.push(opened),
+      onFailed: (peer) => void failed.push(peer),
     });
     pairing.show(vectors.inviteId, code);
+    const joined = (peer = typing) => {
+      if (pairing.joined(peer, vectors.inviteId)) trying.set(peer, vectors.inviteId);
+    };
     const start = async (secret = code.secret, from = typing) => {
       const sessionId = crypto.getRandomValues(new Uint8Array(16));
       const guess = { name: code.name, secret };
@@ -176,12 +185,12 @@ describe('the device showing a code', () => {
       pairing.receive(from, encodeEnvelope({ kind: Kind.codeStart, sessionId, body }));
     };
     const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
-    return { pairing, sent, secrets, start, settle };
+    return { sent, secrets, trying, failed, joined, start, settle };
   }
 
   it('answers one try, even when two come at once', async () => {
-    const { pairing, sent, secrets, start, settle } = showing();
-    pairing.joined(typing, vectors.inviteId);
+    const { sent, secrets, joined, start, settle } = showing();
+    joined();
     await Promise.all([start('0000'), start()]);
     await start();
     await settle();
@@ -189,30 +198,51 @@ describe('the device showing a code', () => {
   });
 
   it('gives no second try to a relay that says the code was used again', async () => {
-    const { pairing, sent, start, settle } = showing();
-    pairing.joined(typing, vectors.inviteId);
+    const { sent, joined, start, settle } = showing();
+    joined();
     await start('0000');
-    pairing.joined(typing, vectors.inviteId);
+    joined();
     await start();
     await settle();
     expect(sent.length).toBe(1);
   });
 
   it("doesn't answer a device that hasn't used the code", async () => {
-    const { pairing, sent, start, settle } = showing();
+    const { sent, joined, start, settle } = showing();
     await start();
-    pairing.joined(vectors.showingDeviceId, vectors.inviteId);
+    joined(vectors.showingDeviceId);
     await start();
     await settle();
     expect(sent).toEqual([]);
   });
 
+  it("doesn't answer a device whose try ends while the answer is worked out", async () => {
+    const { sent, secrets, trying, failed, joined, start, settle } = showing();
+    joined();
+    await start();
+    trying.clear();
+    await settle();
+    expect([sent, secrets, failed]).toEqual([[], [], []]);
+  });
+
+  it('lets a device pair only until the code itself expires', async () => {
+    const shown = Date.now();
+    const { secrets, joined, start, settle } = showing();
+    vi.useFakeTimers({ now: shown + 4 * 60_000, toFake: ['Date'] });
+    joined();
+    await start();
+    await settle();
+    expect(secrets).toHaveLength(1);
+    expect((secrets[0]?.expiresAt ?? 0) - shown).toBeLessThan(5 * 60_000 + 1000);
+  });
+
   it("doesn't answer once the code is too old", async () => {
-    const { pairing, sent, start, settle } = showing();
-    pairing.joined(typing, vectors.inviteId);
+    const { sent, failed, joined, start, settle } = showing();
+    joined();
     vi.useFakeTimers({ now: Date.now() + 5 * 60 * 1000, toFake: ['Date'] });
     await start();
     await settle();
     expect(sent).toEqual([]);
+    expect(failed).toEqual([typing]);
   });
 });

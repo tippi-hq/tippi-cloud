@@ -9,7 +9,7 @@ import {
   SUBPROTOCOL,
 } from '@tippi/relay-protocol';
 import { type WebSocket, WebSocketServer } from 'ws';
-import { type Directory, publishCode, takeCode } from '../code-directory.js';
+import { type Directory, publishCode, releaseCode, takeCode } from '../code-directory.js';
 import { type Connection, type ConnectionState, DeviceRelay } from '../device-relay.js';
 import { DeviceStore, deleteExpired } from '../device-store.js';
 import { offeredDeviceId } from '../offered-device.js';
@@ -40,10 +40,20 @@ export async function startServer(config: Config): Promise<() => Promise<void>> 
   const connections = new Map<string, Set<NodeConnection>>();
   const unsent = { total: 0 };
   let messages = 0;
+  let published = 0;
+  let failedLookups = 0;
 
   const directory: Directory = {
-    publish: async (invite, device) => publishCode(sql, invite, device, Date.now()),
-    take: async (invite) => takeCode(sql, invite, Date.now()),
+    publish: async (invite, device) => {
+      published += 1;
+      return publishCode(sql, invite, device, Date.now());
+    },
+    take: async (invite) => {
+      const device = takeCode(sql, invite, Date.now());
+      if (!device) failedLookups += 1;
+      return device;
+    },
+    release: async (invite, device) => releaseCode(sql, invite, device),
   };
   // Holds no state of its own, so it is made when needed instead of kept for every device.
   const relayFor = (deviceId: string): DeviceRelay =>
@@ -119,8 +129,10 @@ export async function startServer(config: Config): Promise<() => Promise<void>> 
   }, SWEEP_MS);
   const stats = setInterval(() => {
     const devices = [...connections.values()].flatMap((own) => [...own]).filter(isSignedIn).length;
-    console.log(JSON.stringify({ devices, messages }));
+    console.log(JSON.stringify({ devices, messages, published, failedLookups }));
     messages = 0;
+    published = 0;
+    failedLookups = 0;
   }, STATS_MS);
 
   await new Promise<void>((resolve, reject) => {
