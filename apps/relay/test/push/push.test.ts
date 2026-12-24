@@ -1,3 +1,4 @@
+import { evictDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { fromBase64Url, registrationHash, toBase64Url } from '@tippi/relay-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,10 +46,15 @@ afterEach(() => {
 
 const to = (host: string) => asked.filter(({ url }) => url.host === host);
 
-function post(path: string, body: unknown): Response | Promise<Response> {
+/** Its own unless a test says otherwise, so that no test uses up another's allowance. */
+let addresses = 0;
+const someAddress = () => `2001:db8:${++addresses}::1`;
+
+function post(path: string, body: unknown, address = someAddress()): Response | Promise<Response> {
   return worker.fetch(
     new Request(`https://relay.example.com/v1/push/${path}`, {
       method: 'POST',
+      headers: { 'CF-Connecting-IP': address },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     }),
     relay,
@@ -57,17 +63,17 @@ function post(path: string, body: unknown): Response | Promise<Response> {
 const wake = async (key: string) => (await post('wake', { key })).status;
 
 /** Skips the proof, which only a real iPhone can make. */
-async function registered(registration: Registration): Promise<string> {
-  const key = newKey();
-  const name = toBase64Url(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', fromBase64Url(key))),
-  );
-  await relay.PHONES.getByName(name).register(registration);
+async function registered(registration: Registration, key = newKey()): Promise<string> {
+  await (await phone(key)).register(registration);
   return key;
+}
+async function phone(key: string) {
+  const hash = await crypto.subtle.digest('SHA-256', fromBase64Url(key));
+  return relay.PHONES.getByName(toBase64Url(new Uint8Array(hash)));
 }
 
 describe('an Android phone', () => {
-  const token = 'firebase:token';
+  const token = 'cIk7TESTinstallation-id';
   async function register(change: { [Part in keyof Verdict]?: Partial<Verdict[Part]> } = {}) {
     const key = newKey();
     const nonce = toBase64Url(await registrationHash('relay.example.com', { key, token }));
@@ -96,7 +102,7 @@ describe('an Android phone', () => {
     expect(sent?.url.pathname).toBe('/v1/projects/tippi-test/messages:send');
     expect(sent?.request.headers.get('authorization')).toBe('Bearer google-access');
     expect(JSON.parse(sent?.body ?? '')).toEqual({
-      message: { token, android: { priority: 'HIGH', ttl: '86400s' } },
+      message: { fid: token, android: { priority: 'HIGH', ttl: '86400s' } },
     });
   });
 
@@ -115,6 +121,23 @@ describe('an Android phone', () => {
   it('is refused when Google can’t read its proof', async () => {
     answers['playintegrity.googleapis.com'] = () => new Response(null, { status: 400 });
     expect((await register()).status).toBe(403);
+  });
+
+  it.each([401, 403, 429, 503])('is told to try again when Google answers %i', async (status) => {
+    answers['playintegrity.googleapis.com'] = () => new Response(null, { status });
+    expect((await register()).status).toBe(502);
+  });
+
+  it('is refused after ten registrations a minute from one address', async () => {
+    const address = someAddress();
+    const body = () => ({ platform: 'android', key: newKey(), token, proof: 'proof' });
+    answers['playintegrity.googleapis.com'] = () => new Response(null, { status: 400 });
+    const results: number[] = [];
+    for (let count = 0; count < 11; count++) {
+      results.push((await post('register', body(), address)).status);
+    }
+    expect(results).toEqual([...Array(10).fill(403), 429]);
+    expect(to('playintegrity.googleapis.com')).toHaveLength(10);
   });
 
   it('is forgotten once Google says that the app is gone', async () => {
@@ -151,6 +174,44 @@ describe('an iPhone', () => {
     expect(read(header)).toEqual({ alg: 'ES256', kid: 'KEY0000001' });
     expect(read(claims)).toEqual({ iss: '1234567890', iat: expect.any(Number) });
     expect(fromBase64Url(signature ?? '')).toHaveLength(64);
+  });
+
+  it('is asked for with the same signature by every copy of the relay', async () => {
+    const get = () =>
+      relay.APPLE_SIGN_IN.getByName('test').get(relay.APNS_KEY ?? '', 'KEY0000001', '1234567890');
+    const [first, second] = await Promise.all([get(), get()]);
+    expect(second).toEqual(first);
+    await evictDurableObject(relay.APPLE_SIGN_IN.getByName('test'));
+    expect(await get()).toEqual(first);
+  });
+
+  it('is still there when Apple can’t be reached', async () => {
+    const key = await registered({ platform: 'ios', token: IPHONE, development: false });
+    answers['api.push.apple.com'] = () => {
+      throw new TypeError('Network connection lost');
+    };
+    expect(await wake(key)).toBe(502);
+    answers['api.push.apple.com'] = () => new Response(null);
+    expect(await wake(key)).toBe(204);
+  });
+
+  it('keeps a token that it registers while the old one is refused', async () => {
+    const old = { platform: 'ios', token: IPHONE, development: false } as const;
+    const key = await registered(old);
+    const { promise: refusal, resolve: refuse } = Promise.withResolvers<void>();
+    vi.mocked(fetch).mockImplementationOnce(async () => {
+      await refusal;
+      return Response.json({ reason: 'Unregistered' }, { status: 410 });
+    });
+    const waking = wake(key);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await registered({ ...old, token: 'cd'.repeat(32) }, key);
+    refuse();
+    expect(await waking).toBe(204);
+    expect(to('api.push.apple.com').map(({ url }) => url.pathname)).toEqual([
+      `/3/device/${'cd'.repeat(32)}`,
+    ]);
+    expect(await wake(key)).toBe(204);
   });
 
   it('that runs a build from Xcode is woken through Apple’s test servers', async () => {
@@ -194,6 +255,9 @@ describe('a wake key', () => {
     const results = await Promise.all(Array.from({ length: 22 }, () => wake(key)));
     expect(results.filter((status) => status === 204)).toHaveLength(20);
     expect(results.filter((status) => status === 429)).toHaveLength(2);
+    // The object forgets what is only in memory after a few idle seconds.
+    await evictDurableObject(await phone(key));
+    expect(await wake(key)).toBe(429);
   });
 });
 

@@ -84,22 +84,27 @@ export async function wakeAndroid(secrets: PushSecrets, token: string): Promise<
   if (!account) return 'failed';
   const url = `https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`;
   const android = { priority: 'HIGH', ttl: KEEP_TRYING };
-  const response = await ask(account, url, { message: { token, android } });
+  const response = await ask(account, url, { message: { fid: token, android } });
   if (response.ok) return 'sent';
   return response.status === 404 ? 'gone' : 'failed';
 }
 
-/** Whether Google says that this comes from our app, as Play installed it, on a real phone. */
+/**
+ * Whether Google says that this comes from our app, as Play installed it, on a real phone. Throws if Google
+ * doesn't say either way.
+ */
 export async function isOurAndroidApp(
   secrets: PushSecrets,
   hash: Uint8Array,
   proof: string,
 ): Promise<boolean> {
   const account = serviceAccount(secrets);
-  if (!account) return false;
+  if (!account) throw new Error('No Google service account');
   const url = `https://playintegrity.googleapis.com/v1/${APP_ID}:decodeIntegrityToken`;
   const response = await ask(account, url, { integrity_token: proof });
-  if (!response.ok) return false;
+  // It can't read the proof.
+  if (response.status === 400) return false;
+  if (!response.ok) throw new Error('Google did not check the proof');
   const { data } = Verdict.safeParse(await response.json());
   if (!data) return false;
   const { nonce, timestampMillis } = data.tokenPayloadExternal.requestDetails;

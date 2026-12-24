@@ -49,7 +49,8 @@ It is the first service in tippi cloud, and anyone can host it.
   | `APPLE_TEAM_ID` | The team the iPhone app is signed by |
   | `GOOGLE_SERVICE_ACCOUNT` | JSON of a service account that may send with Firebase and read Play Integrity |
 
-  Without them the relay works, and wakes nobody.
+  Without them the relay works, and wakes nobody. One more object keeps the token that all copies of the relay
+  sign in to Apple with, because Apple refuses one that changes too often.
 
 ### In Docker
 

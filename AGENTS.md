@@ -55,7 +55,8 @@ each other's build output, so run `pnpm build` after changing `packages/`.
 Breaking any of these is a blocking review comment.
 
 - **The relay never sees plaintext or keys.** It must not be able to, even if its operator wants to.
-- **The relay stores no messages.** It stores only which devices are paired, and open pairing codes.
+- **The relay stores no messages.** It stores only which devices are paired, open pairing codes, and
+  the push tokens of phones that asked to be woken.
 - **Log counts only.** Never log message content, keys, secrets, pairing codes, device IDs or IP
   addresses. Keep device IDs out of URLs too, because proxies log those.
 - **Never write your own cryptography.** Use the platform's Web Crypto, and `@noble/curves` for the one

@@ -6,6 +6,7 @@ import { push } from './push/routes.js';
 
 export { CodeObject } from './code-object.js';
 export { DeviceObject } from './device-object.js';
+export { AppleSignIn } from './push/apple-sign-in.js';
 export { PhoneObject } from './push/phone-object.js';
 
 const app = new Hono<{ Bindings: Env }>();

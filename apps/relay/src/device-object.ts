@@ -16,6 +16,7 @@ import {
 } from './device-relay.js';
 import { DeviceStore } from './device-store.js';
 import { offeredDeviceId } from './offered-device.js';
+import type { AppleSignIn } from './push/apple-sign-in.js';
 import type { PushSecrets } from './push/env.js';
 import type { PhoneObject } from './push/phone-object.js';
 
@@ -25,6 +26,9 @@ export interface Env extends PushSecrets {
   PHONES: DurableObjectNamespace<PhoneObject>;
   CONNECTIONS_PER_ADDRESS: RateLimit;
   CONNECTIONS_PER_NETWORK: RateLimit;
+  REGISTRATIONS_PER_ADDRESS: RateLimit;
+  REGISTRATIONS_PER_NETWORK: RateLimit;
+  APPLE_SIGN_IN: DurableObjectNamespace<AppleSignIn>;
 }
 
 /** Runs one device's relay on Cloudflare. It sleeps while the device is idle but connected. */

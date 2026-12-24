@@ -14,7 +14,8 @@
     "bindings": [
       { "name": "DEVICES", "class_name": "DeviceObject" },
       { "name": "CODES", "class_name": "CodeObject" },
-      { "name": "PHONES", "class_name": "PhoneObject" }
+      { "name": "PHONES", "class_name": "PhoneObject" },
+      { "name": "APPLE_SIGN_IN", "class_name": "AppleSignIn" }
     ]
   },
   // New connections from one network address, in each Cloudflare location. Generous, because an
@@ -30,11 +31,23 @@
       "name": "CONNECTIONS_PER_NETWORK",
       "namespace_id": "7802",
       "simple": { "limit": 1200, "period": 60 }
+    },
+    // Phones registering for pushes, counted in the same two ways. A phone does so once a month for each
+    // machine it is paired with.
+    {
+      "name": "REGISTRATIONS_PER_ADDRESS",
+      "namespace_id": "7803",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "REGISTRATIONS_PER_NETWORK",
+      "namespace_id": "7804",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["DeviceObject"] },
     { "tag": "v2", "new_sqlite_classes": ["CodeObject"] },
-    { "tag": "v3", "new_sqlite_classes": ["PhoneObject"] }
+    { "tag": "v3", "new_sqlite_classes": ["PhoneObject", "AppleSignIn"] }
   ]
 }

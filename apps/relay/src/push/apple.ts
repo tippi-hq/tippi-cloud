@@ -1,8 +1,7 @@
-import { APP_ID, type PushResult, type PushSecrets } from './env.js';
-import { signInToken } from './sign-in-token.js';
+import type { Env } from '../device-object.js';
+import { isFresh, type SignIn } from './apple-sign-in.js';
+import { APP_ID, type PushResult } from './env.js';
 
-/** Apple refuses a token over an hour old, and one that changes more often than every 20 minutes. */
-const TOKEN_LASTS_MS = 40 * 60_000;
 /** Older news than this can wait until the app is opened. */
 const KEEP_TRYING_S = 24 * 60 * 60;
 const GONE = ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken'];
@@ -15,21 +14,19 @@ const PAYLOAD = JSON.stringify({
   },
 });
 
-/** Shared by all phones that this copy of the relay wakes. */
-let signIn: { token: string; keyId: string; at: number } | undefined;
+/** Spares this copy of the relay from asking for it with every push. */
+let signIn: SignIn | undefined;
 
 /** Wakes an iPhone. `development` is for builds that come from Xcode. */
 export async function wakeIPhone(
-  { APNS_KEY, APNS_KEY_ID, APPLE_TEAM_ID }: PushSecrets,
+  { APNS_KEY, APNS_KEY_ID, APPLE_TEAM_ID, APPLE_SIGN_IN }: Env,
   token: string,
   development: boolean,
 ): Promise<PushResult> {
   if (!APNS_KEY || !APNS_KEY_ID || !APPLE_TEAM_ID) return 'failed';
   const now = Date.now();
-  if (signIn?.keyId !== APNS_KEY_ID || now - signIn.at > TOKEN_LASTS_MS) {
-    const claims = { iss: APPLE_TEAM_ID, iat: Math.floor(now / 1000) };
-    const header = { alg: 'ES256', kid: APNS_KEY_ID } as const;
-    signIn = { token: await signInToken(APNS_KEY, header, claims), keyId: APNS_KEY_ID, at: now };
+  if (!signIn || !isFresh(signIn, APNS_KEY_ID, now)) {
+    signIn = await APPLE_SIGN_IN.getByName('one').get(APNS_KEY, APNS_KEY_ID, APPLE_TEAM_ID);
   }
   const host = development ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
   const response = await fetch(`https://${host}/3/device/${token}`, {

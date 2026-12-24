@@ -17,7 +17,7 @@ const AppProof = z.discriminatedUnion('platform', [
   }),
   z.strictObject({
     platform: z.literal('android'),
-    /** The registration token from Firebase. */
+    /** Firebase's installation ID for this copy of the app. */
     token: z.string().min(1).max(4096),
     /** Play Integrity's token. */
     proof: z.string().min(1).max(16_384),

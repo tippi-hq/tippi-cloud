@@ -108,13 +108,14 @@ A phone closes its connection when its app isn't open, so a machine with news ha
 through Apple or Google, and only tippi's own relay holds their keys. Machines and phones ask it directly,
 over HTTPS, whichever relay they use to talk. A self-hosted relay has nothing to do with it.
 
-1. For each machine, the phone makes a **wake key** of 32 random bytes and registers it with its push token.
+1. For each machine, the phone makes a **wake key** of 32 random bytes and registers it with its push token. On
+   Android that is Firebase's installation ID.
 2. It gives the key to that machine, inside the encrypted link.
 3. The machine sends the key to wake the phone. The phone then connects and asks for the news.
 
 | Request, as `POST` with JSON | From | Answer |
 | --- | --- | --- |
-| `/v1/push/register` with `platform`, `key`, `token`, `proof`, and `keyId` on iOS | Phone | 204, or 403 if it isn't the tippi app |
+| `/v1/push/register` with `platform`, `key`, `token`, `proof`, and `keyId` on iOS | Phone | 204. 403: it isn't the tippi app. 429: too often. 502: that can't be checked right now, try again later |
 | `/v1/push/wake` with `key` | Machine | 204. 404: no phone has this key any more. 429: too often. 502: try again later |
 | `/v1/push/forget` with `key` | Phone | 204 |
 
@@ -132,6 +133,7 @@ over HTTPS, whichever relay they use to talk. A self-hosted relay has nothing to
 | Limit | Value |
 | --- | --- |
 | Wakes for one key | 20 at once, then one a minute |
+| Registrations from one network address | 10 a minute |
 | A registration lasts | 90 days. The app registers again every 30 |
 
 ## Between two devices
