@@ -114,6 +114,42 @@ describe('messages', () => {
     await pair.a.link.send(text('after'));
     expect(pair.sides.b.received).toEqual(['after']);
   });
+
+  it('are given up at once when the other device restarts and is the first to connect', async () => {
+    let isLost = false;
+    const pair = await linkedPair((bytes, from) =>
+      isLost && from === 'a' && kindOf(bytes) === Kind.record ? [] : [bytes],
+    );
+    await pair.a.link.send(text('before'));
+    isLost = true;
+    const lost = expect(pair.a.link.send(text('lost'))).rejects.toMatchObject({
+      code: 'session_lost',
+    });
+    await settle();
+    isLost = false;
+    pair.restart('b');
+    await pair.sides.b.link.send(text('back'));
+    await lost;
+  });
+
+  it('still count when the other device only renews the keys', async () => {
+    const receipts: Uint8Array<ArrayBuffer>[] = [];
+    let isHeld = false;
+    const { a, b } = await linkedPair((bytes, from) => {
+      if (!isHeld || from !== 'b' || kindOf(bytes) !== Kind.record) return [bytes];
+      receipts.push(bytes);
+      return [];
+    });
+    await a.link.send(text('before'));
+    isHeld = true;
+    const sent = a.link.send(text('on its way'));
+    await settle();
+    isHeld = false;
+    vi.useFakeTimers({ now: Date.now() + SESSION_MAX_AGE_MS, toFake: ['Date'] });
+    await b.link.send(text('with new keys'));
+    for (const bytes of receipts) a.link.receive(bytes);
+    await sent;
+  });
 });
 
 describe('keys', () => {

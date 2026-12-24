@@ -225,6 +225,11 @@ export class PeerLink {
     if (!session) return;
     if (session === this.#current) this.#current = undefined;
     else this.#previous = undefined;
+    this.#giveUp(session);
+  }
+
+  /** No receipts come any more for what was sent in this session. */
+  #giveUp(session: Session): void {
     for (const receipt of this.#receipts.values()) {
       if (receipt.session === session) receipt.reject(new LinkError('session_lost'));
     }
@@ -240,6 +245,10 @@ export class PeerLink {
     if (this.#disposed) return;
     // Sent before anything can use the session, or a record could overtake it.
     const welcomed = welcome && this.options.transmit(welcome);
+    // The peer only starts one this early if it lost the last, for example because it restarted. Its
+    // clock may be a little ahead.
+    const isEarly = !this.#current?.isWornOut(Date.now() + PREVIOUS_SESSION_MS);
+    if (this.#current && welcome && isEarly) this.#giveUp(this.#current);
     this.#previous = this.#current;
     this.#current = session;
     clearTimeout(this.#previousTimer);
