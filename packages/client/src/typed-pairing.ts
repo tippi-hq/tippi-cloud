@@ -1,16 +1,11 @@
-import { INVITE_TTL_MS, toBase64Url } from '@tippi/relay-protocol';
+import { toBase64Url } from '@tippi/relay-protocol';
 import { answerCode, startCode } from './cpace.js';
 import { decodeEnvelope, encodeEnvelope, Kind, newSessionId } from './envelope.js';
 import { LinkError } from './errors.js';
+import type { OpenTypedCode } from './shown-codes.js';
 import type { TypedCode } from './typed-code.js';
 
 const ANSWER_TIMEOUT_MS = 15_000;
-
-interface OpenCode {
-  readonly invite: string;
-  readonly code: TypedCode;
-  readonly expiresAt: number;
-}
 
 export interface TypedPairingOptions {
   readonly deviceId: string;
@@ -25,10 +20,8 @@ export interface TypedPairingOptions {
 
 /** Turns typed codes into the secret that the pairing handshake needs. */
 export class TypedPairing {
-  /** Codes this device is showing, by invite ID. */
-  readonly #open = new Map<string, OpenCode>();
-  /** Devices that found one of those codes, and have one try at its secret. */
-  readonly #trying = new Map<string, OpenCode>();
+  /** Devices that found one of this device's codes, and have one try at its secret. */
+  readonly #trying = new Map<string, OpenTypedCode>();
   /** Exchanges this device started, by peer. */
   readonly #started = new Map<
     string,
@@ -37,26 +30,9 @@ export class TypedPairing {
 
   constructor(private readonly options: TypedPairingOptions) {}
 
-  /** Shows this code in place of the one before, which stops working. */
-  show(invite: string, code: TypedCode): void {
-    this.#open.clear();
-    this.#open.set(invite, { invite, code, expiresAt: Date.now() + INVITE_TTL_MS });
-  }
-
-  /** Ends the code if no peer has used it yet. */
-  withdraw(): void {
-    this.#open.clear();
-  }
-
-  isShowing(invite: string): boolean {
-    return this.#open.has(invite);
-  }
-
-  /** The relay says this peer has used a code. */
-  joined(peer: string, invite: string): void {
-    const opened = this.#open.get(invite);
-    this.#open.delete(invite);
-    if (opened) this.#trying.set(peer, opened);
+  /** This peer has used a code that this device was showing. */
+  joined(peer: string, opened: OpenTypedCode): void {
+    this.#trying.set(peer, opened);
   }
 
   /** Agrees a secret with the device showing the code this person typed. */
@@ -109,7 +85,7 @@ export class TypedPairing {
 
   async #answer(
     peer: string,
-    { invite, code, expiresAt }: OpenCode,
+    { invite, code, expiresAt }: OpenTypedCode,
     sessionId: Uint8Array<ArrayBuffer>,
     start: Uint8Array,
   ): Promise<void> {

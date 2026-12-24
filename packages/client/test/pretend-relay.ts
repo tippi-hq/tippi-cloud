@@ -50,26 +50,43 @@ export async function connect() {
   const onCodeUsed = vi.fn<(peer: string) => void>();
   const told: string[] = [];
   const secrets = new Map<string, Uint8Array<ArrayBuffer>>();
-  /** Runs before a pairing is saved. */
-  const hooks = { beforeSaving: async () => {} };
+  const hooks = {
+    beforeSaving: async () => {},
+    beforeDeleting: async () => {},
+    /** Runs before the app gets what storage has already read. */
+    afterReading: async () => {},
+    /** Runs in the app with each thing it is told. */
+    onTold: (_what: string) => {},
+  };
+  const tell = (what: string) => {
+    told.push(what);
+    hooks.onTold(what);
+  };
   const connectAgain = () =>
     DeviceLink.connect({
       identity,
       relayUrl: 'wss://relay.example.com',
       peers: {
-        get: async (peer) => secrets.get(peer),
+        get: async (peer) => {
+          const secret = secrets.get(peer);
+          await hooks.afterReading();
+          return secret;
+        },
         set: async (peer, secret) => {
           await hooks.beforeSaving();
           secrets.set(peer, secret);
         },
-        delete: async (peer) => void secrets.delete(peer),
+        delete: async (peer) => {
+          await hooks.beforeDeleting();
+          secrets.delete(peer);
+        },
       },
       onMessage: async () => {},
       onCodeUsed,
-      onPaired: (peer) => void told.push(`paired ${peer}`),
-      onPairingFailed: (peer) => void told.push(`failed ${peer}`),
-      onUnpaired: (peer) => void told.push(`unpaired ${peer}`),
-      onClosed: () => void told.push('closed'),
+      onPaired: (peer) => tell(`paired ${peer}`),
+      onPairingFailed: (peer) => tell(`failed ${peer}`),
+      onUnpaired: (peer) => tell(`unpaired ${peer}`),
+      onClosed: () => tell('closed'),
     });
   return { identity, onCodeUsed, told, secrets, hooks, connectAgain, link: await connectAgain() };
 }

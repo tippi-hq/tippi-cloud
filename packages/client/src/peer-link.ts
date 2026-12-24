@@ -118,11 +118,8 @@ export class PeerLink {
       });
   }
 
-  /**
-   * Ends the link and gives up on everything still waiting. Resolves once nothing is left running
-   * that could still save a pairing.
-   */
-  dispose(error: LinkError): Promise<void> {
+  /** Ends the link and gives up on everything still waiting. */
+  dispose(error: LinkError): void {
     this.#disposed = true;
     this.#connecting?.reject(error);
     for (const receipt of this.#receipts.values()) receipt.reject(error);
@@ -130,7 +127,6 @@ export class PeerLink {
     this.#current = undefined;
     this.#previous = undefined;
     this.#responder = undefined;
-    return this.#incoming;
   }
 
   async #sayHello(connecting: Connecting): Promise<void> {
@@ -208,7 +204,7 @@ export class PeerLink {
     }
     const plaintext = await session.open(Kind.record, body);
     const record = plaintext && readRecord(plaintext);
-    if (!record) return;
+    if (!record || this.#disposed) return;
     const { type, id, content } = record;
     if (type === RecordType.receipt) {
       this.#receipts.get(toBase64Url(id))?.resolve();

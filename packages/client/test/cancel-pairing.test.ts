@@ -370,7 +370,7 @@ describe('what a relay says about a device that is being forgotten', () => {
     const deleting = new Gate();
     setup.hold.deleting = deleting.pass;
     const ended = expect(setup.link.unpair(setup.phone)).resolves.toBeUndefined();
-    for (let count = 0; count < 200; count++) setup.unpairedByPhone();
+    for (let count = 0; count < 499; count++) setup.unpairedByPhone();
     expect(setup.isClosed()).toBe(false);
     setup.unpairedByPhone();
     expect(setup.isClosed()).toBe(true);

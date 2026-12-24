@@ -13,10 +13,21 @@ export class Forgetting {
     return this.#running.has(peer);
   }
 
-  /** Holds an event back if its device is being forgotten. Returns how many it holds for that device. */
-  hold(event: RelayEvent): number {
+  /** How many devices are being forgotten, and events held back, in all. */
+  get size(): number {
+    return [...this.#running.values()].reduce((sum, { held }) => sum + 1 + held.length, 0);
+  }
+
+  /** Holds an event back if its device is being forgotten. Returns whether it does. */
+  hold(event: RelayEvent): boolean {
     const running = this.#running.get(event.type === 'message' ? event.from : event.peer);
-    return running?.held.push(event) ?? 0;
+    running?.held.push(event);
+    return !!running;
+  }
+
+  /** Returns what is held back about this device so far, and no longer passes it on. */
+  drop(peer: string): RelayEvent[] {
+    return this.#running.get(peer)?.held.splice(0) ?? [];
   }
 
   /** Forgets a device, unless that is already happening. `onDone` runs before what was held back. */

@@ -214,9 +214,15 @@ soon as it can't finish any more. It then unpairs, so the other device can't sen
 tells its user. A handshake counts only while the code it began with is valid: the time is checked again
 when it ends, because a relay can hold a message back.
 
-**If pairing fails** after step 3, the device that scanned the code unpairs. One side may already think
-it worked, and ending it on both never leaves half a pairing. If that device can't reach the relay
-either, the other one keeps a pairing that doesn't answer until they pair again.
+**If pairing fails** after step 3, the device that scanned the code unpairs, also when it never heard
+whether step 3 worked. One side may already think it worked, and ending it on both never leaves half a
+pairing. Two devices that were paired before are then no longer paired. The relay tells only devices that
+are connected, so if either one is offline at that moment, it can keep a pairing that doesn't answer until
+they pair again.
+
+**A code can end early** on the device showing it: withdrawn by its app, or replaced by the next typed
+one. The relay doesn't know that. Whoever uses it gets no answer, and is unpaired at once unless the two
+were already paired.
 
 ## Typed codes
 

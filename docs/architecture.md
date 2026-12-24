@@ -87,8 +87,8 @@ onlyBuiltDependencies:
   code on screen stops working then. Show a new QR code, but a new typed code only when a person asks:
   a relay that drops connections could otherwise guess at one after another.
 - **Used codes.** When `onCodeUsed` fires, take the code off the screen. `onPaired` or `onPairingFailed`
-  follows within about 15 seconds, unless you cancel first. If it failed, say so, because it may have
-  been a guess, and ask before showing another typed one.
+  follows within about 15 seconds, unless you cancel or unpair that device first. If it failed, say so,
+  because it may have been a guess, and ask before showing another typed one.
 - **Codes taken off the screen.** Call `withdrawCodes` when the user closes them, and when `onCodeUsed`
   fires with a second code still showing. Otherwise that one works until it expires. A code still being
   made fails with `code_withdrawn`.
@@ -96,6 +96,8 @@ onlyBuiltDependencies:
   resolves, a device that used a code can still get in, whatever the screen says. It fails if the relay
   can't be told, but the pairing has then still ended on this device. A device that was pairing again
   loses its old pairing too.
+- **Pairing again.** If `pair` fails once pairing has started, a pairing the two devices had before ends
+  too, and `onUnpaired` says so. It can take about a minute to fail when the relay doesn't answer.
 - **Sending again.** `send` resolves once the other device has handled the message. If it fails, the
   message may or may not have arrived. The app keeps it and sends it again.
 - **Repeats.** Because of that, the same message can arrive twice. Give messages an ID of your own.
