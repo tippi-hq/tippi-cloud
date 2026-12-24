@@ -226,20 +226,22 @@ were already paired.
 
 ## Typed codes
 
-For when a phone can't scan. A typed code has 10 characters, such as `K7QM4X-10TP`, and works like a QR
+For when a phone can't scan. A typed code has 10 letters, such as `KQOMX-WITPB`, and works like a QR
 code: once, for five minutes, and only while the device showing it stays connected.
 
-- **Characters** are the digits and the capital letters without I, L, O and U. When reading one, case,
-  spaces and dashes of any kind don't matter, O counts as 0, and I and L count as 1.
+- **Letters** are the 26 capital ones, each as likely as the others. When reading a code, case,
+  spaces and dashes of any kind don't matter, 0 counts as O, and 1 counts as I.
 - **The first six are the name.** The relay finds the device by it. **The last four are the secret,**
   which never leaves either device.
+- **It is written as two groups of five,** which are easier to read and type. The dash doesn't mark where
+  the name ends.
 - It doesn't hold a relay's address, so it only works on the relay the phone already uses.
 
-Four characters are far too few to use as a key: whoever sees one message encrypted with them could try
-all million. CPace turns them into a full-strength key, and lets each side of an exchange test **one**
+Four letters are far too few to use as a key: whoever sees one message encrypted with them could try all
+457,000. CPace turns them into a full-strength key, and lets each side of an exchange test **one**
 guess and no more.
 
-1. The device showing the code picks 10 random characters. It sends `publish` with an ID that is
+1. The device showing the code picks 10 random letters. It sends `publish` with an ID that is
    HKDF-SHA-256 of the name, labelled `"tippi v2 code name\0"`. If the ID is taken, it starts again.
 2. The other device works out the same ID and sends `find`. The relay uses up the code, tells the
    first device with `joined`, and answers with the first device's ID.
@@ -255,7 +257,7 @@ guess and no more.
 
 **CPace's inputs** are:
 
-- `PRS`: the last four characters, as ASCII
+- `PRS`: the last four letters, as ASCII
 - `CI`: `lv_cat("tippi v2 code", ID of the device that typed, ID of the device showing, name)`, with the
   IDs as 32 bytes each and the name as ASCII
 - `sid`: the session ID in the header, which the typing device picks at random
@@ -277,14 +279,14 @@ point, or that leads to the neutral element, ends the exchange.
   so typing a used code again after that gives a dishonest relay one more guess.
 
 **What this gives up.** A QR code can't be guessed. With a typed code, each try has a chance of one in
-2^20, about a million, to pair with a device it shouldn't:
+26^4, about 457,000, to pair with a device it shouldn't:
 
 - A stranger has to guess the name first, and each wrong secret uses up a code that a person made. There
-  are 2^30 names, about a billion. Each connection can test ten: five with `find`, and five with
+  are 26^6 names, about 309 million. Each connection can test ten: five with `find`, and five with
   `publish`, which says when a name is taken. That is 6,000 for one address in the five minutes a code
-  lives, so trying them all takes some 180,000 IPv4 addresses, or 18,000 IPv6 /48 networks. Cloudflare
-  counts in each of its locations, so someone who reaches many of those needs fewer. This would stop
-  typed codes from working for a while. QR codes are not affected.
+  lives, so trying them all takes some 51,000 IPv4 addresses, or 5,100 IPv6 /48 networks. Cloudflare counts
+  in each of its locations, so someone who reaches many of those needs fewer. This would stop typed codes
+  from working for a while. QR codes are not affected.
 - A dishonest relay knows the name, so it can try each code once with each of the two devices. Each
   failed try is a pairing that fails in front of the user.
 

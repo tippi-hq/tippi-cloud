@@ -286,7 +286,7 @@ describe.each([
       const mac = await Device.start();
       const phone = await Device.start();
       const code = await mac.link.createTypedCode();
-      const wrong = code.slice(0, -1) + (code.endsWith('0') ? '1' : '0');
+      const wrong = code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A');
       await expect(phone.link.pair(wrong)).rejects.toMatchObject({ code: 'pairing_code_wrong' });
       await vi.waitFor(() => expect(mac.unpaired).toEqual([phone.id]));
       await expect(phone.link.pair(code)).rejects.toMatchObject({ code: 'invite_invalid' });
