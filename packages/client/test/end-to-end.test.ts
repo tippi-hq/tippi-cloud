@@ -305,15 +305,10 @@ describe.each([
         ]);
         const withdrawn = await mac.link[create]();
         mac.link.withdrawCodes();
-        const refused = expect(stranger.link.pair(withdrawn)).rejects.toMatchObject({
-          code: 'closed',
-        });
-        // Started later and just as long, so by its end the stranger would have been let in.
+        await expect(stranger.link.pair(withdrawn)).rejects.toMatchObject({ code: 'not_paired' });
         await phone.link.pair(await mac.link[create]());
         await phone.link.send(mac.id, text('hello mac'));
         expect(mac.paired).toEqual([phone.id]);
-        stranger.link.close();
-        await refused;
       },
     );
 

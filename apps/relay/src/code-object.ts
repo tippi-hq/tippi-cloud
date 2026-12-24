@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { INVITE_TTL_MS } from '@tippi/relay-protocol';
-import { type Directory, publishCode, takeCode } from './code-directory.js';
+import { type Directory, publishCode, releaseCode, takeCode } from './code-directory.js';
 import type { Sql } from './device-store.js';
 
 /** One published code on Cloudflare, named by its ID. It deletes itself after five minutes. */
@@ -15,6 +15,10 @@ export class CodeObject extends DurableObject {
 
   async take(invite: string): Promise<string | undefined> {
     return takeCode(this.#sql, invite, Date.now());
+  }
+
+  async release(invite: string, device: string): Promise<void> {
+    releaseCode(this.#sql, invite, device);
   }
 
   override async alarm(): Promise<void> {
@@ -36,6 +40,12 @@ export function directoryOf(codes: DurableObjectNamespace<CodeObject>): Director
       codes
         .getByName(invite)
         .take(invite)
+        .catch(() => undefined),
+    release: (invite, device) =>
+      codes
+        .getByName(invite)
+        .release(invite, device)
+        // It frees itself after five minutes anyway.
         .catch(() => undefined),
   };
 }

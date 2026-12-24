@@ -97,6 +97,7 @@ async function start() {
       told.push('paired');
       paired.push(peer);
     },
+    onPairingFailed: () => told.push('failed'),
     onUnpaired: () => told.push('unpaired'),
     onCodeUsed: (peer) => {
       told.push('used');
@@ -414,6 +415,16 @@ describe('a device that is being forgotten', () => {
     expect(setup.secrets.size).toBe(1);
   });
 
+  it('can pair again after deleting its old secret failed', async () => {
+    const setup = await start();
+    await pair(setup);
+    setup.hold.deleting = () => Promise.reject(new Error('storage is locked'));
+    await expect(setup.link.unpair(setup.phone)).rejects.toThrow('locked');
+    setup.hold.deleting = async () => {};
+    await pair(setup);
+    expect(setup.paired).toHaveLength(2);
+  });
+
   it('can pair again with a new code it uses meanwhile', async () => {
     const setup = await start();
     await pair(setup);
@@ -480,29 +491,13 @@ it('withdrawing codes lets a pairing under way carry on', async () => {
   expect(setup.paired).toEqual([setup.phone]);
 });
 
-describe('cancelling leaves a paired device alone', () => {
-  it('when it had also tried a typed code before', async () => {
-    const setup = await start();
-    await setup.link.createTypedCode();
-    setup.join();
-    await pair(setup);
-    await setup.link.cancelPairing();
-    expect(setup.secrets.size).toBe(1);
-  });
-
-  it.each(['createPairingCode', 'createTypedCode'] as const)(
-    'when a %s it used without pairing has expired',
-    async (create) => {
-      vi.useFakeTimers({ toFake: ['Date'] });
-      const setup = await start();
-      await pair(setup);
-      await setup.link[create]();
-      setup.join();
-      vi.setSystemTime(Date.now() + INVITE_TTL_MS);
-      await setup.link.cancelPairing();
-      expect(setup.secrets.size).toBe(1);
-    },
-  );
+it('cancelling leaves a device alone that has paired after trying a typed code', async () => {
+  const setup = await start();
+  await setup.link.createTypedCode();
+  setup.join();
+  await pair(setup);
+  await setup.link.cancelPairing();
+  expect(setup.secrets.size).toBe(1);
 });
 
 it('a handshake that outlasts its code doesn’t pair', async () => {
@@ -548,11 +543,11 @@ it('a code used while an earlier one is saved can still be cancelled', async () 
   const code = await setup.link.createPairingCode();
   setup.join();
   gate.open();
-  await vi.waitFor(() => expect(setup.paired).toHaveLength(1));
+  await vi.waitFor(() => expect(setup.used).toHaveLength(2));
   await setup.link.cancelPairing();
   void setup.scan(code);
   await settle();
-  expect(setup.secrets.size).toBe(0);
+  expect([setup.secrets.size, setup.paired]).toEqual([0, []]);
 });
 
 it('a cancelled typed code gets no answer when the same device uses the next one', async () => {
