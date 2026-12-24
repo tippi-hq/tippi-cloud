@@ -14,6 +14,7 @@ import {
   INVITE_TTL_MS,
   MAX_FINDS,
   MAX_PAYLOAD_BYTES,
+  MAX_PEERS,
   RATE_LIMIT,
   RelayFrame,
   SUBPROTOCOL,
@@ -119,12 +120,18 @@ class TestDevice {
   }
 }
 
-async function connect(protocols: string | undefined, address = randomId()): Promise<Response> {
+async function connect(
+  protocols: string | undefined,
+  address = randomId(),
+  env = testEnv,
+): Promise<Response> {
   const headers = new Headers({ Upgrade: 'websocket', 'CF-Connecting-IP': address });
   if (protocols) headers.set('Sec-WebSocket-Protocol', protocols);
   const request = new Request(`https://${HOST}/v1/connect`, { headers });
-  return worker.fetch(request, testEnv, createExecutionContext());
+  return worker.fetch(request, env, createExecutionContext());
 }
+
+const idOf = (frame: RelayFrame | undefined) => (frame && 'id' in frame ? frame.id : -1);
 
 /** Two devices that joined with a code but haven't confirmed yet. */
 async function joined() {
@@ -142,6 +149,17 @@ async function paired() {
   expect(await host.ask({ type: 'confirm', peer: guest.id })).toBe('ok');
   expect(await guest.ask({ type: 'confirm', peer: host.id })).toBe('ok');
   return { host, guest };
+}
+
+/** Fills all but this many of the device's places for peers. */
+async function fillPeers(device: TestDevice, left = 0): Promise<void> {
+  // Makes the tables.
+  await device.ask({ type: 'invite', invite: randomId() });
+  await runInDurableObject(testEnv.DEVICES.getByName(device.id), (_object, { storage }) => {
+    for (let count = left; count < MAX_PEERS; count++) {
+      storage.sql.exec(`INSERT INTO peers (device, id) VALUES ('', ?)`, randomId());
+    }
+  });
 }
 
 afterEach(() => {
@@ -247,6 +265,36 @@ describe('pairing', () => {
     expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('invite_invalid');
   });
 
+  it.each(['invite', 'publish'] as const)(
+    'tells a device with no room for another peer that its code is used up: %s',
+    async (type) => {
+      const host = await TestDevice.signedIn();
+      const guest = await TestDevice.signedIn();
+      const invite = randomId();
+      await fillPeers(host);
+      expect(await host.ask({ type, invite })).toBe('ok');
+      const use =
+        type === 'invite' ? ({ type: 'join', host: host.id } as const) : { type: 'find' as const };
+      expect(await guest.ask({ ...use, invite })).toBe('too_many_peers');
+      expect(await host.next()).toEqual({ type: 'joined', peer: guest.id, invite });
+      expect(await host.next()).toEqual({ type: 'unpaired', peer: guest.id });
+      expect(await guest.ask({ type: 'send', to: host.id, payload })).toBe('not_paired');
+    },
+  );
+
+  it("isn't used up by a device that has no room for another peer", async () => {
+    const [host, full, guest] = [
+      await TestDevice.signedIn(),
+      await TestDevice.signedIn(),
+      await TestDevice.signedIn(),
+    ];
+    const invite = randomId();
+    await host.ask({ type: 'invite', invite });
+    await fillPeers(full);
+    expect(await full.ask({ type: 'join', host: host.id, invite })).toBe('too_many_peers');
+    expect(await guest.ask({ type: 'join', host: host.id, invite })).toBe('ok');
+  });
+
   it("doesn't tell a stranger whether a device is online", async () => {
     const guest = await TestDevice.signedIn();
     const offline = { type: 'join', host: randomId(), invite: randomId() } as const;
@@ -341,6 +389,68 @@ describe('published codes', () => {
     const { host, guest, invite } = await published();
     await host.reconnect();
     expect(await guest.ask({ type: 'find', invite })).toBe('invite_invalid');
+  });
+
+  it('are free for others once the device showing them reconnects', async () => {
+    const { host, guest, invite } = await published();
+    await host.reconnect();
+    await vi.waitFor(async () => expect(await guest.ask({ type: 'publish', invite })).toBe('ok'));
+    // The first device no longer has a say in it.
+    await host.reconnect();
+    const third = await TestDevice.signedIn();
+    third.send({ type: 'find', id: 9, invite });
+    expect(await third.next()).toEqual({ type: 'found', id: 9, host: guest.id });
+  });
+
+  it('stay with the device that has them now when an earlier one reconnects', async () => {
+    const { host, guest, invite } = await published();
+    // The first device still has it on its list, but the directory has given it to another.
+    await runInDurableObject(testEnv.CODES.getByName(invite), (_object, { storage }) => {
+      storage.sql.exec(`UPDATE published SET device = ?`, guest.id);
+    });
+    await host.reconnect();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await guest.ask({ type: 'publish', invite })).toBe('invite_taken');
+  });
+
+  it("aren't used up when they are typed on the device showing them", async () => {
+    const { host, guest, invite } = await published();
+    expect(await host.ask({ type: 'find', invite })).toBe('invite_invalid');
+    guest.send({ type: 'find', id: 9, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 9, host: host.id });
+  });
+
+  it("aren't used up by a device that has no room for another peer", async () => {
+    const { host, guest, invite } = await published();
+    const full = await TestDevice.signedIn();
+    await fillPeers(full);
+    expect(await full.ask({ type: 'find', invite })).toBe('too_many_peers');
+    guest.send({ type: 'find', id: 9, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 9, host: host.id });
+  });
+
+  it('can be used again by a device whose unfinished pairings have expired', async () => {
+    const { host, guest, invite } = await published();
+    await fillPeers(guest);
+    await runInDurableObject(testEnv.DEVICES.getByName(guest.id), (_object, { storage }) => {
+      storage.sql.exec(`UPDATE peers SET expires_at = ?`, Date.now() - 1);
+    });
+    guest.send({ type: 'find', id: 9, invite });
+    expect(await guest.next()).toEqual({ type: 'found', id: 9, host: host.id });
+  });
+
+  it('leave no half pairing when two lead to more devices than there is room for', async () => {
+    const guest = await TestDevice.signedIn();
+    await fillPeers(guest, 1);
+    const codes = [await published(), await published()];
+    codes.forEach(({ invite }, id) => {
+      guest.send({ type: 'find', id, invite });
+    });
+    const answers = [await guest.next(), await guest.next()];
+    expect(answers.map(({ type }) => type).sort()).toEqual(['error', 'found']);
+    const refused = codes[answers[0]?.type === 'error' ? idOf(answers[0]) : idOf(answers[1])];
+    expect(await refused?.host.next()).toMatchObject({ type: 'joined', peer: guest.id });
+    expect(await refused?.host.next()).toEqual({ type: 'unpaired', peer: guest.id });
   });
 
   it("can't be tried without end, even by letting the relay sleep", async () => {
@@ -455,6 +565,19 @@ describe('abuse', () => {
     expect(statuses.slice(0, 100).every((status) => status === 101)).toBe(true);
     expect(statuses.at(-1)).toBe(429);
     expect((await attempt('2001:db8:1:3::1')).status).toBe(101);
+  });
+
+  it('limits new connections from one large IPv6 network', async () => {
+    const asked: string[] = [];
+    const full: RateLimit = {
+      limit: async ({ key }) => {
+        asked.push(key);
+        return { success: false };
+      },
+    };
+    const env = { ...testEnv, CONNECTIONS_PER_NETWORK: full };
+    const refused = await connect(`${SUBPROTOCOL}, ${randomId()}`, '2001:db8:5:1::1', env);
+    expect([refused.status, asked]).toEqual([429, ['2001:db8:5']]);
   });
 
   it('refuses a sign-in that comes too late', async () => {

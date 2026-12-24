@@ -102,7 +102,7 @@ function exchange(typing: Device, showing: Device, name: string, secret: string)
 export function makeTypedCodeVectors() {
   const typing = device('initiator');
   const showing = device('responder');
-  const [name, secret] = ['K7QM', '4X10'];
+  const [name, secret] = ['K7QM4X', '10TP'];
   return {
     version: 2,
     typingDeviceId: text(typing.id),
@@ -112,22 +112,23 @@ export function makeTypedCodeVectors() {
     secret,
     inviteId: text(hkdf(utf8(name), 'code name')),
     sameCode: [
-      'K7QM4X10',
-      'k7qm-4x10',
-      ' K7QM 4XIO ',
-      'k7qm-4xlo',
-      'K7QM\u20134X10',
-      'K7QM\u00a04X10',
+      'K7QM4X10TP',
+      'k7qm4x-10tp',
+      ' K7QM4 XIOTP ',
+      'k7qm-4xlo-tp',
+      'K7QM4X\u201310TP',
+      'K7QM4X\u00a010TP',
     ],
     notCodes: [
       '',
-      'K7QM-4X1',
-      'K7QM-4X100',
-      'K7QM-4X1U',
-      'K7QM_4X10',
-      'K7QM-4X1é',
-      'K7QM-4ß1',
-      'K7QM-4X\u01310',
+      'K7QM-4X10',
+      'K7QM4X-10T',
+      'K7QM4X-10TP0',
+      'K7QM4X-10TU',
+      'K7QM4X_10TP',
+      'K7QM4X-10Té',
+      'K7QM4X-1ß0',
+      'K7QM4X-\u01310TP',
     ],
     exchange: exchange(typing, showing, name, secret),
   };

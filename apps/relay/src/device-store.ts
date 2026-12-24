@@ -44,7 +44,13 @@ export class DeviceStore {
   }
 
   hasRoomFor(id: string, now: number): boolean {
-    if (!this.#hasTables || this.hasPeer(id, now)) return true;
+    return this.hasPeer(id, now) || this.hasRoom(now);
+  }
+
+  /** Whether this device can have one more peer. */
+  hasRoom(now: number): boolean {
+    if (!this.#hasTables) return true;
+    this.#dropExpired(now);
     return this.sql(`SELECT id FROM peers WHERE device = ?`, this.device).length < MAX_PEERS;
   }
 
@@ -86,6 +92,14 @@ export class DeviceStore {
     return added.length > 0 ? 'ok' : 'invite_taken';
   }
 
+  hasInvite(id: string, now: number): boolean {
+    if (!this.#hasTables) return false;
+    this.#dropExpired(now);
+    return (
+      this.sql(`SELECT 1 FROM invites WHERE device = ? AND id = ?`, this.device, id).length > 0
+    );
+  }
+
   /** Uses up a pairing code. Returns false if it is unknown, expired or already used. */
   takeInvite(id: string, now: number): boolean {
     if (!this.#hasTables) return false;
@@ -98,8 +112,11 @@ export class DeviceStore {
     return taken.length > 0;
   }
 
-  closeInvites(): void {
-    if (this.#hasTables) this.sql(`DELETE FROM invites WHERE device = ?`, this.device);
+  /** Ends all of this device's codes, and returns them. */
+  closeInvites(): string[] {
+    if (!this.#hasTables) return [];
+    const closed = this.sql(`DELETE FROM invites WHERE device = ? RETURNING id`, this.device);
+    return closed.map((row) => String(row.id));
   }
 
   #dropExpired(now: number): void {

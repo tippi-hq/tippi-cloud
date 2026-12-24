@@ -1,4 +1,10 @@
-import { fromBase64Url, INVITE_TTL_MS, MAX_PEERS, toBase64Url } from '@tippi/relay-protocol';
+import {
+  fromBase64Url,
+  INVITE_TTL_MS,
+  MAX_OPEN_INVITES,
+  MAX_PEERS,
+  toBase64Url,
+} from '@tippi/relay-protocol';
 import { LinkError } from './errors.js';
 import { Purpose } from './handshake.js';
 import type { Identity } from './identity.js';
@@ -8,6 +14,7 @@ import {
   newPairingSecret,
   parsePairingCode,
 } from './pairing-code.js';
+import { PairingTries } from './pairing-tries.js';
 import { PeerLink } from './peer-link.js';
 import { RelayConnection, type RelayEvent } from './relay-connection.js';
 import {
@@ -23,8 +30,9 @@ import { TypedPairing } from './typed-pairing.js';
 const MAX_NAME_TRIES = 5;
 
 /**
- * Typed codes that led to a device. They are used up, so a relay that finds one again is lying to get
- * another guess. Kept outside the connection, because the relay can end that whenever it likes.
+ * Typed codes that led to a device, or are being looked up. The first are used up, so a relay that finds
+ * one again is lying to get another guess. Kept outside the connection, because the relay can end that
+ * whenever it likes.
  */
 const triedCodes = new Set<string>();
 
@@ -45,10 +53,15 @@ export interface DeviceLinkOptions {
    */
   onMessage(peer: string, message: Uint8Array<ArrayBuffer>): Promise<void>;
   /**
-   * Someone has used the code on screen, so take it down. If `onPaired` doesn't follow, it may have been
-   * a guess: tell the user, and make a new code only when they ask for one.
+   * Someone has used the code on screen, so take it down. Either `onPaired` or `onPairingFailed`
+   * follows, unless the app unpairs that device first.
    */
   onCodeUsed?(): void;
+  /**
+   * A device used a code and can't pair with it any more. If it was paired before, that has ended too.
+   * It may have been a guess: tell the user, and make a new code only when they ask for one.
+   */
+  onPairingFailed?(peer: string): void;
   onPaired?(peer: string): void;
   onUnpaired?(peer: string): void;
   onClosed?(): void;
@@ -67,13 +80,18 @@ export class DeviceLink {
   readonly #invites = new Map<string, OpenSecret>();
   /** Devices that are pairing right now. */
   readonly #pairing = new Map<string, OpenSecret>();
+  readonly #tries = new PairingTries((peer, invite) => this.#giveUp(peer, invite));
+  /** Devices being unpaired because the code they used had ended. */
+  readonly #refusing = new Set<string>();
   readonly #typed: TypedPairing;
 
   private constructor(private readonly options: DeviceLinkOptions) {
     this.#typed = new TypedPairing({
       deviceId: options.identity.deviceId,
       transmit: (peer, bytes) => this.#transmit(peer, bytes),
-      onSecret: (peer, secret) => this.#allowPairing(peer, secret),
+      isTrying: (peer, invite) => this.#tries.isRunning(peer, invite),
+      onSecret: (peer, opened) => this.#pairing.set(peer, opened),
+      onFailed: (peer, invite) => this.#giveUp(peer, invite),
     });
   }
 
@@ -107,7 +125,7 @@ export class DeviceLink {
 
   /**
    * Makes a code short enough to type, for when the other device can't scan. It lasts as long as a QR
-   * code does, and whoever uses it gets one try.
+   * code does, and whoever uses it gets one try. It ends the typed code before it.
    */
   async createTypedCode(): Promise<string> {
     for (let tries = 1; ; tries++) {
@@ -148,9 +166,15 @@ export class DeviceLink {
   async #findTyped(code: TypedCode): Promise<string> {
     const attempt = `${this.options.identity.deviceId} ${formatTypedCode(code)}`;
     if (triedCodes.has(attempt)) throw new LinkError('invite_invalid');
-    const host = await this.#connection().find(await inviteIdForName(code.name));
+    // Noted before anything is awaited, so typing it twice at once is still one try.
     triedCodes.add(attempt);
-    return host;
+    try {
+      return await this.#connection().find(await inviteIdForName(code.name));
+    } catch (error) {
+      // It led to no device, so nobody has had a try at it.
+      triedCodes.delete(attempt);
+      throw error;
+    }
   }
 
   async #joinScanned(text: string): Promise<string> {
@@ -177,6 +201,7 @@ export class DeviceLink {
 
   /** Ends a pairing, on both devices. */
   async unpair(peer: string): Promise<void> {
+    this.#tries.end(peer);
     // Forgotten here first, so the pairing is over even if the relay can't be reached.
     await this.#forget(peer);
     await this.#connection().request({ type: 'unpair', peer });
@@ -188,13 +213,9 @@ export class DeviceLink {
 
   #onEvent(event: RelayEvent): void {
     switch (event.type) {
-      case 'joined': {
-        const opened = this.#invites.get(event.invite);
-        this.#invites.delete(event.invite);
-        if (opened) this.#pairing.set(event.peer, opened);
-        if (opened || this.#typed.joined(event.peer, event.invite)) this.options.onCodeUsed?.();
+      case 'joined':
+        this.#onJoined(event.peer, event.invite);
         return;
-      }
       case 'message': {
         const bytes = fromBase64Url(event.payload);
         if (this.#typed.receive(event.from, bytes)) return;
@@ -206,14 +227,71 @@ export class DeviceLink {
         this.#link(event.from).receive(bytes);
         return;
       }
-      case 'unpaired':
-        this.#forget(event.peer).then(
-          () => this.options.onUnpaired?.(event.peer),
-          // The relay has already dropped the pairing, so the leftover secret opens nothing.
-          () => this.options.onUnpaired?.(event.peer),
-        );
+      case 'unpaired': {
+        if (this.#tries.end(event.peer)) this.options.onPairingFailed?.(event.peer);
+        const tell = () => this.options.onUnpaired?.(event.peer);
+        // If it fails, the relay has still dropped the pairing, so the leftover secret opens nothing.
+        this.#forget(event.peer).then(tell, tell);
         return;
+      }
     }
+  }
+
+  /** The relay says this peer has used a code, and lets it send messages from now on. */
+  #onJoined(peer: string, invite: string): void {
+    const opened = this.#invites.get(invite);
+    this.#invites.delete(invite);
+    if (!opened && !this.#typed.joined(peer, invite)) {
+      this.#refuse(peer);
+      return;
+    }
+    if (this.#tries.end(peer)) {
+      // Each code gives one try, so using the next one ends the try before.
+      void this.#links.get(peer)?.dispose(new LinkError('not_paired'));
+      this.#links.delete(peer);
+      this.#pairing.delete(peer);
+      this.options.onPairingFailed?.(peer);
+    }
+    if (opened) this.#pairing.set(peer, opened);
+    this.#tries.start(peer, invite);
+    this.options.onCodeUsed?.();
+  }
+
+  /** The code this peer used has ended here, so it has no reason to send anything. */
+  #refuse(peer: string): void {
+    if (this.#refusing.has(peer)) return;
+    // The relay keeps no more codes open than this, so an honest one never gets there.
+    if (this.#refusing.size >= MAX_OPEN_INVITES) {
+      this.close();
+      return;
+    }
+    this.#refusing.add(peer);
+    const refuse = async () => {
+      // A paired device may send already, and stays paired until it gives up itself.
+      if (await this.options.peers.get(peer)) return;
+      // It may be trying another code, which still counts.
+      if (!this.#tries.isRunning(peer)) await this.unpair(peer);
+    };
+    refuse()
+      .catch(() => {
+        // It has no secret to pair with, and the relay stops letting it in after five minutes.
+      })
+      .finally(() => this.#refusing.delete(peer));
+  }
+
+  /** Ends a pairing that a used code started and that hasn't finished. */
+  #giveUp(peer: string, invite: string): void {
+    if (!this.#tries.isRunning(peer, invite)) return;
+    this.#tries.end(peer);
+    this.#forget(peer).catch(() => {
+      // The relay drops the pairing too, so a leftover secret opens nothing.
+    });
+    this.#connection()
+      .request({ type: 'unpair', peer })
+      .catch(() => {
+        // The relay is gone, and the peer's way in with it.
+      });
+    this.options.onPairingFailed?.(peer);
   }
 
   #link(peer: string): PeerLink {
@@ -224,7 +302,7 @@ export class DeviceLink {
       peer,
       transmit: (bytes) => this.#transmit(peer, bytes),
       sharedSecret: (purpose) => this.#sharedSecret(peer, purpose),
-      onPairing: (secret) => this.#finishPairing(peer, link, secret),
+      onPairing: (secret, startedWith) => this.#finishPairing(peer, link, secret, startedWith),
       onMessage: (message) => this.options.onMessage(peer, message),
     });
     this.#links.set(peer, link);
@@ -237,20 +315,35 @@ export class DeviceLink {
 
   async #sharedSecret(peer: string, purpose: Purpose) {
     if (purpose === Purpose.session) return this.options.peers.get(peer);
+    return this.#openPairing(peer)?.secret;
+  }
+
+  /** What this peer may pair with, until it expires. */
+  #openPairing(peer: string): OpenSecret | undefined {
     const pairing = this.#pairing.get(peer);
-    return pairing && pairing.expiresAt > Date.now() ? pairing.secret : undefined;
+    if (!pairing || pairing.expiresAt > Date.now()) return pairing;
+    // Not only passed over, or it would work again if the clock were set back.
+    this.#pairing.delete(peer);
+    return undefined;
   }
 
   async #finishPairing(
     peer: string,
     link: PeerLink,
     secret: Uint8Array<ArrayBuffer>,
+    startedWith: Uint8Array<ArrayBuffer>,
   ): Promise<void> {
+    // The handshake may have begun with a code that has expired since, or that another one followed.
+    if (this.#openPairing(peer)?.secret !== startedWith) throw new LinkError('not_paired');
     this.#pairing.delete(peer);
     await this.#connection().request({ type: 'confirm', peer });
     await this.options.peers.set(peer, secret);
-    // Unpaired in the meantime: `#forget` is waiting for this, and deletes the secret next.
-    if (this.#links.get(peer) !== link) throw new LinkError('not_paired');
+    if (this.#links.get(peer) !== link) {
+      // Unpaired or disconnected in the meantime, so the other device never hears that it worked.
+      await this.options.peers.delete(peer);
+      throw new LinkError('not_paired');
+    }
+    this.#tries.end(peer);
     this.options.onPaired?.(peer);
   }
 
@@ -267,6 +360,10 @@ export class DeviceLink {
     for (const link of this.#links.values()) void link.dispose(new LinkError('closed'));
     this.#links.clear();
     this.#typed.close();
+    for (const peer of this.#tries.peers()) {
+      this.#tries.end(peer);
+      this.options.onPairingFailed?.(peer);
+    }
     this.options.onClosed?.();
   }
 
