@@ -52,11 +52,11 @@ describe('a relay that wants to guess a typed code', () => {
       tell({ type: 'message', from: stranger, payload });
     });
     const { link, connectAgain } = await connect();
-    await expect(link.pair('H0STAA-1LE5')).rejects.toMatchObject({ code: 'pairing_code_wrong' });
+    await expect(link.pair('HOSTA-ILESX')).rejects.toMatchObject({ code: 'pairing_code_wrong' });
     link.close();
     const again = await connectAgain();
     for (const each of [link, again]) {
-      await expect(each.pair('hosta aile5')).rejects.toMatchObject({ code: 'invite_invalid' });
+      await expect(each.pair('h0sta ilesx')).rejects.toMatchObject({ code: 'invite_invalid' });
     }
     expect(sends(frames)).toHaveLength(1);
   });
@@ -70,8 +70,8 @@ describe('a relay that wants to guess a typed code', () => {
       tell({ type: 'ok', id: frame.id });
     });
     const { link } = await connect();
-    const first = link.pair('TW1CE4-TAPS').catch((error: unknown) => error);
-    const others = ['TW1CE4-TAPS', 'twice4 taps'].map((code) => link.pair(code));
+    const first = link.pair('TWICE-TAPPD').catch((error: unknown) => error);
+    const others = ['TWICE-TAPPD', 'tw1ce tappd'].map((code) => link.pair(code));
     for (const each of others) await expect(each).rejects.toMatchObject({ code: 'invite_invalid' });
     await vi.waitFor(() => expect(sends(frames)).toHaveLength(1));
     link.close();
@@ -86,7 +86,7 @@ it('a typed code that led to no device can be typed again', async () => {
   );
   const { link } = await connect();
   for (let count = 0; count < 2; count++) {
-    await expect(link.pair('TRYAGA-1N00')).rejects.toMatchObject({ code: 'invite_invalid' });
+    await expect(link.pair('TRYIT-AGAIN')).rejects.toMatchObject({ code: 'invite_invalid' });
   }
   expect(frames).toHaveLength(2);
 });
@@ -99,7 +99,7 @@ describe('pairing with a typed code ends at once', () => {
       if (frame.type === 'send') setTimeout(end, 20);
     });
     const { link } = await connect();
-    await expect(link.pair('DR0PPE-D123')).rejects.toMatchObject({ code: 'closed' });
+    await expect(link.pair('DROPP-EDOUT')).rejects.toMatchObject({ code: 'closed' });
   });
 
   it('when the other device unpairs', async () => {
@@ -109,6 +109,6 @@ describe('pairing with a typed code ends at once', () => {
       if (frame.type === 'send') tell({ type: 'unpaired', peer: stranger });
     });
     const { link } = await connect();
-    await expect(link.pair('G0NEFA-RAWY')).rejects.toMatchObject({ code: 'not_paired' });
+    await expect(link.pair('GONEF-ARAWY')).rejects.toMatchObject({ code: 'not_paired' });
   });
 });

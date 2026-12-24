@@ -52,6 +52,25 @@ describe('a typed code', () => {
     for (const each of codes) expect(parseTypedCode(formatTypedCode(each))).toEqual(each);
     expect(new Set(codes.map(formatTypedCode)).size).toBe(1000);
   });
+
+  it('uses every letter equally often', () => {
+    const random = vi.spyOn(crypto, 'getRandomValues');
+    // Each byte there is, in order, over and over.
+    let next = 0;
+    random.mockImplementation((bytes) => {
+      if (bytes instanceof Uint8Array) for (const at of bytes.keys()) bytes[at] = next++;
+      return bytes;
+    });
+    // As many codes as it takes to go through them five times.
+    const codes = Array.from({ length: (5 * 234) / 10 }, newTypedCode);
+    random.mockRestore();
+    const letters = codes.map(({ name, secret }) => name + secret).join('');
+    const counts = Array.from(
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+      (each) => letters.split(each).length - 1,
+    );
+    expect(new Set(counts)).toEqual(new Set([45]));
+  });
 });
 
 /** From draft-irtf-cfrg-cpace-21, appendix B.3. */
@@ -116,8 +135,8 @@ describe('an exchange', () => {
   });
 
   it.each<[string, Partial<CodeContext>]>([
-    ['a different secret', { code: { ...context.code, secret: '10TQ' } }],
-    ['a different name', { code: { ...context.code, name: 'K7QM4Y' } }],
+    ['a different secret', { code: { ...context.code, secret: 'ITPC' } }],
+    ['a different name', { code: { ...context.code, name: 'KQOMXV' } }],
     ['the relay naming another device', { showing: vectors.typingDeviceId }],
     ['a different session', { sessionId: new Uint8Array(16) }],
   ])('fails with %s', async (_name, change) => {

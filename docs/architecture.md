@@ -102,6 +102,7 @@ onlyBuiltDependencies:
 | End-to-end encryption on direct links too | WebRTC's own encryption can't be relied on to be post-quantum yet |
 | Nothing stored for offline devices | The sender keeps the message. The relay has nothing to lose or hand over |
 | Device IDs stay out of URLs | Proxies and access logs record URLs |
-| A typed code has six of its ten characters for the name | The relay has to find the device without learning enough to pair, and a stranger must not be able to try every name |
+| A typed code has six of its ten letters for the name | The relay has to find the device without learning enough to pair, and a stranger must not be able to try every name |
+| Typed codes have letters only | A phone's keyboard needn't switch, and without digits an O or an I can't be mistaken for one. That leaves fewer codes than digits and letters would, but still far too many to try |
 | No TURN server | The relay itself carries what a direct link can't |
 | Hono on Cloudflare, plain Node in Docker | The Node version has two routes, so a framework would only add code |
