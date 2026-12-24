@@ -15,14 +15,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check-relay": "node test/check-relay.ts",
-    "make-vectors": "node test/make-vectors.ts"
+    "make-vectors": "node test/make-vectors.ts && pnpm -w exec biome format --write packages/client/test-vectors"
   },
   "dependencies": {
+    "@noble/curves": "2.5.2",
     "@tippi/relay-protocol": "workspace:*"
   },
   "devDependencies": {
     "@noble/post-quantum": "0.8.1",
     "@tippi/relay": "workspace:*",
+    "libsodium-wrappers-sumo": "0.9.0",
     "wrangler": "4.177.0"
   }
 }

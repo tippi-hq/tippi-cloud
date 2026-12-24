@@ -58,8 +58,9 @@ Breaking any of these is a blocking review comment.
 - **The relay stores no messages.** It stores only which devices are paired, and open pairing codes.
 - **Log counts only.** Never log message content, keys, secrets, pairing codes, device IDs or IP
   addresses. Keep device IDs out of URLs too, because proxies log those.
-- **Never write your own cryptography.** Use the platform's Web Crypto. `packages/client/src/kem.ts`,
-  `handshake.ts` and `session.ts` are the only places that combine primitives. The test vectors'
+- **Never write your own cryptography.** Use the platform's Web Crypto, and `@noble/curves` for the one
+  thing it lacks, ristretto255. `packages/client/src/kem.ts`, `handshake.ts`, `session.ts` and `cpace.ts`
+  are the only places that combine primitives. The test vectors'
   generator does too, on purpose: it checks the client, so it can't share its code.
 - **Changing the handshake, key derivation or message layout needs a new protocol version**, an
   update to `docs/protocol.md` in the same PR, and a human reviewer. Never change version 1 in place
@@ -93,7 +94,7 @@ Breaking any of these is a blocking review comment.
 - Comments explain **why**, never what. Exported functions get one short doc line.
 
 ### Relay
-- Relay behaviour lives in `device-relay.ts` and `device-store.ts`, with no Cloudflare, Hono or Node
+- Relay behaviour lives in `device-relay.ts`, `device-store.ts` and `code-directory.ts`, with no Cloudflare, Hono or Node
   imports. Both versions run it. Never fix something for one of them only without saying why.
 - On Cloudflare, Hono does routing only. In Docker there is no framework.
 - On Cloudflare, use the WebSocket Hibernation API, so an idle device costs nothing. State that must survive
@@ -109,7 +110,8 @@ Breaking any of these is a blocking review comment.
 - Pin exact versions and commit the lockfile.
 - Licences: MIT, BSD, ISC or Apache-2.0. No GPL, AGPL, MPL, SSPL or "source-available" code.
 - `packages/client` and `packages/protocol` ship inside the tippi apps. Keep them tiny.
-- `@noble/post-quantum` is for tests only: it has had no outside audit.
+- `@noble/post-quantum` is for tests only: it has had no outside audit. `libsodium-wrappers-sumo` is too,
+  because it is over 1 MB.
 
 ## Tests
 

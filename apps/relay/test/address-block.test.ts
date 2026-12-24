@@ -11,3 +11,8 @@ it.each([
 ])('puts %s in the block %s', (address, block) => {
   expect(addressBlock(address)).toBe(block);
 });
+
+it('can also take in a whole IPv6 network, and still tells IPv4 addresses apart', () => {
+  expect(addressBlock('2001:db8:1:2::1', 48)).toBe('2001:db8:1');
+  expect(addressBlock('::ffff:203.0.113.7', 48)).toBe('203.0.113.7');
+});

@@ -10,6 +10,9 @@ export const INVITE_TTL_MS = 5 * 60 * 1000;
 /** How many pairing codes a device can have open at once. */
 export const MAX_OPEN_INVITES = 5;
 
+/** How many published codes one connection can look up. More takes a new connection, and those are limited. */
+export const MAX_FINDS = 5;
+
 /** How many devices one device can pair with. */
 export const MAX_PEERS = 100;
 

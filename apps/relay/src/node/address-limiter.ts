@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import { addressBlock } from '../address-block.js';
 
-const CONNECTIONS_PER_MINUTE = 120;
+/** For each customer, and for the largest IPv6 blocks that one customer can get. */
+const CONNECTIONS_PER_MINUTE = { 64: 120, 48: 1200 };
 
 /** Caps new connections from one network address, as Cloudflare does for the hosted relay. */
 export class AddressLimiter {
@@ -14,10 +15,14 @@ export class AddressLimiter {
       this.#minute = minute;
       this.#counts.clear();
     }
-    const block = addressBlock(address);
+    return this.#count(address, 64) && this.#count(address, 48);
+  }
+
+  #count(address: string, bits: 48 | 64): boolean {
+    const block = `${addressBlock(address, bits)}/${bits}`;
     const count = (this.#counts.get(block) ?? 0) + 1;
     this.#counts.set(block, count);
-    return count <= CONNECTIONS_PER_MINUTE;
+    return count <= CONNECTIONS_PER_MINUTE[bits];
   }
 }
 

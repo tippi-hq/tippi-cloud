@@ -24,8 +24,11 @@ export interface PeerLinkOptions {
   transmit(bytes: Uint8Array): Promise<void>;
   /** The secret shared with this peer for this purpose, or undefined if there is none. */
   sharedSecret(purpose: Purpose): Promise<Uint8Array<ArrayBuffer> | undefined>;
-  /** Runs before a new pairing is used. If it fails, the pairing does too. */
-  onPairing(pairSecret: Uint8Array<ArrayBuffer>): Promise<void>;
+  /** Runs before a new pairing is used, with the secret it began with. If it fails, the pairing does too. */
+  onPairing(
+    pairSecret: Uint8Array<ArrayBuffer>,
+    sharedSecret: Uint8Array<ArrayBuffer>,
+  ): Promise<void>;
   /** The peer is told the message arrived only once this has finished. */
   onMessage(message: Uint8Array<ArrayBuffer>): Promise<void>;
 }
@@ -155,12 +158,12 @@ export class PeerLink {
         const established = isFor(responder, envelope) && (await responder.complete(envelope));
         if (!established) return;
         this.#responder = undefined;
-        return this.#adopt(responder.purpose, established, established.welcome);
+        return this.#adopt(responder, established, established.welcome);
       }
       case Kind.welcome: {
         const established = isFor(initiator, envelope) && (await initiator.complete(envelope));
         if (!established) return;
-        return this.#adopt(initiator.purpose, established).catch(this.#connecting?.reject);
+        return this.#adopt(initiator, established).catch(this.#connecting?.reject);
       }
       case Kind.record:
         return this.#onRecord(envelope);
@@ -233,11 +236,11 @@ export class PeerLink {
 
   /** Starts using a session. The answering side also has a last handshake message to send. */
   async #adopt(
-    purpose: Purpose,
+    { purpose, sharedSecret }: Initiator | Responder,
     { session, pairSecret }: Established,
     welcome?: Uint8Array,
   ): Promise<void> {
-    if (purpose === Purpose.pairing) await this.options.onPairing(pairSecret);
+    if (purpose === Purpose.pairing) await this.options.onPairing(pairSecret, sharedSecret);
     if (this.#disposed) return;
     // Sent before anything can use the session, or a record could overtake it.
     const welcomed = welcome && this.options.transmit(welcome);

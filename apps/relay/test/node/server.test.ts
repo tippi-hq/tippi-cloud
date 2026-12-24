@@ -234,6 +234,25 @@ describe('a database that is busy', () => {
   });
 });
 
+describe('the line logged every minute', () => {
+  it('counts devices, messages, codes and lookups that found none, then starts again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await start();
+    const [host, guest] = [await signIn(), await signIn()];
+    const invite = randomId();
+    await ask(host.socket, { type: 'publish', invite });
+    await ask(guest.socket, { type: 'find', invite: randomId() });
+    await ask(guest.socket, { type: 'find', invite });
+    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(60_000);
+    expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { devices: 2, messages: 5, published: 1, failedLookups: 1 },
+      { devices: 2, messages: 0, published: 0, failedLookups: 0 },
+    ]);
+  });
+});
+
 describe('plain requests', () => {
   it('answer the health check and nothing else', async () => {
     await start();

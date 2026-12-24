@@ -34,7 +34,7 @@ export class RelayConnection {
   #nextId = 0;
   #closed = false;
   #answered = true;
-  readonly #waiting = new Map<number, PromiseWithResolvers<void>>();
+  readonly #waiting = new Map<number, PromiseWithResolvers<string | undefined>>();
   readonly #queue: { id: number; text: string }[] = [];
   readonly #limiter = new RateLimiter(DEVICE_PACE);
   #flushing: ReturnType<typeof setTimeout> | undefined;
@@ -91,10 +91,21 @@ export class RelayConnection {
   }
 
   /** Sends a request. Requests go out in the order they are made. Resolves when the relay agrees. */
-  request(request: RelayRequest): Promise<void> {
+  async request(request: Exclude<RelayRequest, { type: 'find' }>): Promise<void> {
+    await this.#ask(request);
+  }
+
+  /** Uses a published code. Returns the ID of the device showing it. */
+  async find(invite: string): Promise<string> {
+    const host = await this.#ask({ type: 'find', invite });
+    if (!host) throw new LinkError('invite_invalid');
+    return host;
+  }
+
+  #ask(request: RelayRequest): Promise<string | undefined> {
     if (this.#closed) return Promise.reject(new LinkError('closed'));
     const id = this.#nextId++;
-    const answer = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<string | undefined>();
     this.#waiting.set(id, answer);
     this.#queue.push({ id, text: JSON.stringify({ ...request, id }) });
     this.#flush();
@@ -114,7 +125,10 @@ export class RelayConnection {
     const frame = parseFrame(RelayFrame, data);
     switch (frame?.type) {
       case 'ok':
-        this.#waiting.get(frame.id)?.resolve();
+        this.#waiting.get(frame.id)?.resolve(undefined);
+        return;
+      case 'found':
+        this.#waiting.get(frame.id)?.resolve(frame.host);
         return;
       case 'error':
         this.#waiting.get(frame.id)?.reject(new LinkError(frame.code));

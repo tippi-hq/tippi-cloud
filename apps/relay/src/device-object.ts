@@ -6,7 +6,9 @@ import {
   type RelayErrorCode,
   SUBPROTOCOL,
 } from '@tippi/relay-protocol';
+import { type CodeObject, directoryOf } from './code-object.js';
 import {
+  type Claim,
   type Connection,
   type ConnectionState,
   DeviceRelay,
@@ -17,7 +19,9 @@ import { offeredDeviceId } from './offered-device.js';
 
 export interface Env {
   DEVICES: DurableObjectNamespace<DeviceObject>;
+  CODES: DurableObjectNamespace<CodeObject>;
   CONNECTIONS_PER_ADDRESS: RateLimit;
+  CONNECTIONS_PER_NETWORK: RateLimit;
 }
 
 /** Runs one device's relay on Cloudflare. It sleeps while the device is idle but connected. */
@@ -37,6 +41,7 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       store,
       () => this.#openSockets().map((socket) => this.#connection(socket)),
       (id) => this.#remote(id),
+      directoryOf(env.CODES),
     );
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
@@ -61,8 +66,8 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
     await this.#relay.receive(this.#connection(socket), message);
   }
 
-  claimInvite(invite: string, guest: string): Promise<'ok' | RelayErrorCode> {
-    return this.#relay.claimInvite(invite, guest);
+  claimInvite(claim: Claim): Promise<'ok' | RelayErrorCode> {
+    return this.#relay.claimInvite(claim);
   }
 
   deliver(from: string, payload: string): Promise<'ok' | RelayErrorCode> {
@@ -89,7 +94,7 @@ export class DeviceObject extends DurableObject<Env> implements RemoteDevice {
       }
     };
     return {
-      claimInvite: (invite, guest) => call((stub) => stub.claimInvite(invite, guest), 'offline'),
+      claimInvite: (claim) => call((stub) => stub.claimInvite(claim), 'offline'),
       deliver: (from, payload) => call((stub) => stub.deliver(from, payload), 'offline'),
       forget: (peer) => call((stub) => stub.forget(peer), undefined),
     };
