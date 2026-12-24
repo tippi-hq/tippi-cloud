@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HEADER_BYTES, Kind } from '../src/envelope.js';
+import { LinkError } from '../src/errors.js';
 import { Purpose } from '../src/handshake.js';
 import { MAX_MESSAGE_BYTES } from '../src/peer-link.js';
 import { SESSION_MAX_AGE_MS } from '../src/session.js';
@@ -22,6 +23,26 @@ function corruptFirst(kind: number): Interference {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it('takes nothing more once it has ended, not even a message it is decrypting', async () => {
+  for (let steps = 0; steps < 10; steps++) {
+    const passedOn = Promise.withResolvers<void>();
+    let records = 0;
+    const pair = await linkedPair((bytes, from) => {
+      if (from === 'a' && kindOf(bytes) === Kind.record && ++records === 2) passedOn.resolve();
+      return [bytes];
+    });
+    await pair.a.link.send(text('before'));
+    pair.a.link.send(text('late')).catch(() => undefined);
+    await passedOn.promise;
+    for (let step = 0; step < steps; step++) await Promise.resolve();
+    pair.b.link.dispose(new LinkError('not_paired'));
+    const count = pair.b.received.length;
+    await settle();
+    expect(pair.b.received).toHaveLength(count);
+    pair.a.link.dispose(new LinkError('closed'));
+  }
 });
 
 describe('messages', () => {

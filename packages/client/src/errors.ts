@@ -10,6 +10,7 @@ export type LinkErrorCode =
   | 'sign_in_failed'
   | 'pairing_code_invalid'
   | 'pairing_code_wrong'
+  | 'code_withdrawn'
   | 'different_relay';
 
 export class LinkError extends Error {

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { fromBase64Url, toBase64Url } from '@tippi/relay-protocol';
+import { fromBase64Url, INVITE_TTL_MS, toBase64Url } from '@tippi/relay-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { answerCode, type CodeContext, CpaceShare, startCode } from '../src/cpace.js';
 import { decodeEnvelope, encodeEnvelope, Kind } from '../src/envelope.js';
@@ -181,6 +181,7 @@ describe('the device showing a code', () => {
     const secrets: { secret: Uint8Array; expiresAt: number }[] = [];
     const trying = new Map<string, string>();
     const failed: string[] = [];
+    const expiresAt = Date.now() + INVITE_TTL_MS;
     const pairing = new TypedPairing({
       deviceId: vectors.showingDeviceId,
       transmit: async (_peer, bytes) => void sent.push(bytes),
@@ -188,9 +189,13 @@ describe('the device showing a code', () => {
       onSecret: (_peer, opened) => void secrets.push(opened),
       onFailed: (peer) => void failed.push(peer),
     });
-    pairing.show(vectors.inviteId, code);
+    let open = true;
     const joined = (peer = typing) => {
-      if (pairing.joined(peer, vectors.inviteId)) trying.set(peer, vectors.inviteId);
+      if (!open) return;
+      open = false;
+      const { inviteId: invite } = vectors;
+      trying.set(peer, invite);
+      pairing.joined(peer, { invite, code, expiresAt });
     };
     const start = async (secret = code.secret, from = typing) => {
       const sessionId = crypto.getRandomValues(new Uint8Array(16));

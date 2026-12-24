@@ -1,9 +1,7 @@
-import { fromBase64Url, toBase64Url } from '@tippi/relay-protocol';
+import { toBase64Url } from '@tippi/relay-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { decodeEnvelope, encodeEnvelope, Kind } from '../src/envelope.js';
-import { Initiator, Purpose } from '../src/handshake.js';
-import { createIdentity } from '../src/index.js';
-import { parsePairingCode } from '../src/pairing-code.js';
+import { encodeEnvelope, Kind } from '../src/envelope.js';
+import { scanned } from './hand-made-guest.js';
 import { connect, guessFor, relayThat, sends, settle, stranger } from './pretend-relay.js';
 
 afterEach(() => {
@@ -90,7 +88,8 @@ describe('a device that used a code and can’t pair', () => {
     tell(await guessFor(identity.deviceId));
     await vi.waitFor(() => expect(sends(frames)).toHaveLength(1));
     await useCode();
-    expect([onCodeUsed.mock.calls.length, told]).toEqual([2, [`failed ${stranger}`]]);
+    await vi.waitFor(() => expect(onCodeUsed).toHaveBeenCalledTimes(2));
+    expect(told).toEqual([`failed ${stranger}`]);
     // Something late about the first code says nothing about the second.
     tell({ type: 'error', id: sends(frames)[0]?.id, code: 'offline' });
     await vi.advanceTimersByTimeAsync(14_000);
@@ -169,57 +168,6 @@ describe('a device that uses a code which has ended', () => {
 });
 
 describe('a device that scanned the code', () => {
-  /** A device showing a QR code, and another one that used it and starts handshakes by hand. */
-  async function scanned() {
-    let tell = (_frame: object) => {};
-    /** Requests the relay leaves unanswered. */
-    const withheld = new Set<string>();
-    const frames = relayThat((frame, reply) => {
-      tell = reply;
-      if (!withheld.has(frame.type)) tell({ type: 'ok', id: frame.id });
-    });
-    const device = await connect();
-    const guest = await createIdentity();
-    const peer = guest.deviceId;
-    const useCode = async () => {
-      const secret = parsePairingCode(await device.link.createPairingCode())?.secret;
-      if (!secret) throw new Error('The code can’t be read');
-      tell({ type: 'joined', peer, invite: frames.at(-1)?.invite });
-      return secret;
-    };
-    const say = (bytes: Uint8Array) =>
-      tell({ type: 'message', from: peer, payload: toBase64Url(bytes) });
-    const start = (sharedSecret: Uint8Array<ArrayBuffer>) =>
-      Initiator.start({
-        identity: guest,
-        peer: device.identity.deviceId,
-        purpose: Purpose.pairing,
-        sharedSecret,
-      });
-    /** Goes as far as the last message, which it returns. */
-    const handshake = async (secret: Uint8Array<ArrayBuffer>) => {
-      const initiator = await start(secret);
-      say(initiator.hello());
-      await vi.waitFor(() => expect(sends(frames)).toHaveLength(1));
-      const reply = decodeEnvelope(fromBase64Url(String(sends(frames)[0]?.payload)));
-      const finish = reply && (await initiator.finish(reply));
-      if (!finish) throw new Error('The reply is wrong');
-      return finish;
-    };
-    const hello = async (secret: Uint8Array<ArrayBuffer>) => say((await start(secret)).hello());
-    return {
-      ...device,
-      frames,
-      withheld,
-      peer,
-      useCode,
-      say,
-      handshake,
-      hello,
-      tell: (f: object) => tell(f),
-    };
-  }
-
   it('is paired once the last message is in, and stays so', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     const { useCode, handshake, say, secrets, told, frames, peer, tell } = await scanned();
