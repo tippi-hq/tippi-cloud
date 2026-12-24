@@ -218,7 +218,7 @@ describe('the device that uses a code', () => {
   it.each(['scanned', 'typed'])('says it once when the other device ends it: %s', async (kind) => {
     const { host, secrets, told, failure, count, newCode, tell } = await using();
     secrets.set(host, new Uint8Array(32));
-    const failed = failure(kind === 'typed' ? '0NCE00-T01D' : newCode());
+    const failed = failure(kind === 'typed' ? 'ONCEO-NTOLD' : newCode());
     await vi.waitFor(() => expect(count('send')).toBe(1));
     tell({ type: 'unpaired', peer: host });
     expect(await failed).toBe('not_paired');
